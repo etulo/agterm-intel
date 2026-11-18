@@ -3,17 +3,30 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
+# Prefer the locally provisioned toolchains, while allowing explicit overrides.
+if [[ -z "${DEVELOPER_DIR:-}" && -d /Applications/Xcode.app/Contents/Developer ]]; then
+  export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
+fi
+zig_path="$PWD/.toolchains/zig-x86_64-macos-0.17.0/zig"
+if [[ -x "$zig_path" ]]; then
+  export AGTERM_GHOSTTY_ZIG="${AGTERM_GHOSTTY_ZIG:-$zig_path}"
+  export AGTERM_ZMX_ZIG="${AGTERM_ZMX_ZIG:-$zig_path}"
+fi
+
 ./scripts/setup.sh
 xcodegen generate
 GIT_COMMIT="$(git rev-parse --short HEAD 2>/dev/null || echo unknown)"
 # version = latest reachable v-tag (About panel / CFBundleShortVersionString);
 # builds past the tag keep its version and the GitCommit parenthetical
-# disambiguates. Falls back to 0.0.0 when no tag is reachable (shallow CI).
+# disambiguates. Falls back to the newest changelog release when no tag is reachable.
 # `|| true` inside the substitution: `git describe` exits 128 with no tags, which
 # under `set -e` would abort before the fallback below — swallow it so the empty
 # result reaches the `-n` check.
 VERSION="$(git describe --tags --abbrev=0 --match 'v[0-9]*' 2>/dev/null | sed 's/^v//' || true)"
-[ -n "$VERSION" ] || VERSION="0.0.0"
+if [[ -z "$VERSION" ]]; then
+  VERSION="$(sed -nE 's/^## v([0-9]+\.[0-9]+\.[0-9]+) .*/\1/p' CHANGELOG.md | head -n 1)"
+fi
+[[ -n "$VERSION" ]] || { echo "error: no version tag or changelog release found" >&2; exit 1; }
 # ARCHS=x86_64: this fork ships an Intel build only. It is explicit because project.yml's ARCHS does not
 # reach the agtermCore package, which would otherwise also compile slices the app never links.
 xcodebuild -project agterm.xcodeproj -scheme agterm -configuration Release \
