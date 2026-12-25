@@ -56,6 +56,8 @@ public protocol ControlActions {
     func createWorkspace(window: String?, name: String?, collapsed: Bool) -> ControlResponse
     /// createWorkspace with a creation tint; the default keeps tintless hosts working and refuses a tint.
     func createWorkspace(window: String?, name: String?, collapsed: Bool, tint: SidebarTint?) -> ControlResponse
+    /// createWorkspace beside an anchor workspace; the default keeps hosts without placement working and refuses an anchor.
+    func createWorkspace(_ options: ControlWorkspaceCreateOptions) -> ControlResponse
     func selectWorkspace(_ target: String?, window: String?) -> ControlResponse
     /// Step the placement store's CURRENT workspace one place through the sidebar's visible order, selecting
     /// the destination's first session when it has one — an EMPTY destination becomes current with the
@@ -114,6 +116,8 @@ public protocol ControlActions {
     /// Axis-aware entry point. Its default delegates to the original method so an existing conformer does
     /// not have to implement the new requirement until it needs axis support.
     func splitSession(_ target: String?, window: String?, mode: String?, axis: SplitAxis?) -> ControlResponse
+    /// splitSession with `focus` false leaves this host's focused pane alone, for a split another Mac changes.
+    func splitSession(_ target: String?, window: String?, mode: String?, axis: SplitAxis?, focus: Bool) -> ControlResponse
     /// Tear the split pane down rather than hide it, the write side `splitSession`'s `on|off|toggle` cannot
     /// express: the surface dies and `hasSplit`/`splitRatio`/`splitFocused` go nil in `tree`.
     func closeSessionSplit(_ target: String?, window: String?) -> ControlResponse

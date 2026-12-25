@@ -228,7 +228,8 @@ public struct ControlArgs: Codable, Sendable, Equatable {
     /// scratch is the target session's scratch identity, or `none`, when a scratch operation was decided.
     public var scratch: String?
     /// attachPending says the caller attaches a pane this command creates, so agterm-server holds its command until
-    /// that attach. A Mac's own surfaces attach at once, so there it only makes `recent.open` start a hidden split.
+    /// that attach. A Mac's own surfaces attach at once, so there it only makes `recent.open` start a
+    /// hidden split and `session.split` leave the focus alone.
     public var attachPending: Bool?
     /// timeout is how many seconds an `ask.open` or `pick.open` waits for an answer before its origin cancels it.
     public var timeout: Double?
@@ -370,8 +371,9 @@ public struct ControlArgs: Codable, Sendable, Equatable {
     /// `session.search` (`next`|`prev`|`close`), and `session.overlay.navigate` (`back`|`forward`|`browser`|`finder`).
     public var to: String?
     /// Anchor session (id / unique prefix / `active`) to place a session right AFTER, for the placement form
-    /// of `session.new`/`session.move`. The anchor carries its own workspace (resolved across the whole
-    /// store), so it names the destination — mutually exclusive with `to`, `before`, and the workspace param.
+    /// of `session.new`/`session.move`; for `workspace.new` the anchor is a workspace. A session anchor carries
+    /// its own workspace (resolved across the whole store), so it names the destination — mutually exclusive
+    /// with `to`, `before`, and the workspace param.
     public var after: String?
     /// Anchor session to place a session right BEFORE, the mirror of `after` (mutually exclusive with it).
     public var before: String?

@@ -336,6 +336,10 @@ public extension ControlActions {
         splitSession(target, window: window, mode: mode)
     }
 
+    func splitSession(_ target: String?, window: String?, mode: String?, axis: SplitAxis?, focus _: Bool) -> ControlResponse {
+        splitSession(target, window: window, mode: mode, axis: axis)
+    }
+
     func scratchSession(_ target: String?, window: String?, mode: String?, command: String?,
                         follow _: Bool) -> ControlResponse {
         scratchSession(target, window: window, mode: mode, command: command)
@@ -499,6 +503,13 @@ public extension ControlActions {
             return ControlResponse(ok: false, error: ControlActionsUnsupported.message("workspace.new --tint"))
         }
         return createWorkspace(window: window, name: name, collapsed: collapsed)
+    }
+
+    func createWorkspace(_ options: ControlWorkspaceCreateOptions) -> ControlResponse {
+        guard options.after == nil, options.before == nil else {
+            return ControlResponse(ok: false, error: ControlActionsUnsupported.message("workspace.new --after/--before"))
+        }
+        return createWorkspace(window: options.window, name: options.name, collapsed: options.collapsed, tint: options.tint)
     }
 
     func windowGo(direction _: WorkspaceNavigation) -> ControlResponse {

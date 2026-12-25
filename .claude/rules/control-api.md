@@ -2080,7 +2080,9 @@ It reads `lastAppliedIsDark`. Refuse it outside XCUITest; provide no CLI or skil
 - `workspace.collapse`/`.expand` persist model first, then post view-sync notification so hidden sidebar
   state is not lost. Coordinator updates tracked expansion under suppression. Read omitted/true `collapsed`.
 - `workspace.new --collapsed` starts collapsed and does not reveal into focus membership. Plain create
-  remains visible. Workspace adapters stay in `ControlServer+WorkspaceCommands.swift`.
+  remains visible. On agterm-server no create sets the target: no ordinary command there would clear it again.
+  `--after`/`--before` resolve only inside the placement window, as `session.new`'s do.
+  Workspace adapters stay in `ControlServer+WorkspaceCommands.swift`.
 
 ## Tree and window read-back
 
@@ -2181,6 +2183,7 @@ It reads `lastAppliedIsDark`. Refuse it outside XCUITest; provide no CLI or skil
 - Top-level tree includes idle/auto-follow, attention-includes-active, attention-across-windows, live sidebar visibility/mode/width, workspace filter, quick
   visibility, zoom, dashboard, pick, GUI ask state, and `canGoBack`/`canGoForward` (nil headless: agterm-server
   keeps no history). Prefer live tree sidebar state over cached window list.
+  `sidebarSelection` is the multi-selection's read side, nil headless; it has no setter, since the sidebar owns it.
   `sidebarWidth` is tree-only: nothing needs width discovery across windows, which is all the cached
   `window.list` copy would add.
   `quickVisible` and a `quick` `zoomedSurface` are APP-level, so every projected window reports the same
@@ -2397,10 +2400,11 @@ It reads `lastAppliedIsDark`. Refuse it outside XCUITest; provide no CLI or skil
   refuses it by approved exception: a server has no `remotes.conf`.
 - Every Mac path that can start a program in an origin pane it then attaches sends `ControlArgs.attachPending`
   (CLI `--attach-pending`): a remote session or terminal companion create with a command, Duplicate as Companion,
-  and `RemoteOperation.attachesPane` and `AttachedForward.attachesPane` (restart, a scratch with a command); paths
-  that start only a plain shell send none. A restart of a pane the window's deck does not lay out sends none
-  either (`Session.rendersPane`); zoom and the Dashboard are not counted. agterm-server binds it per request
-  (`AttachIntent`) and starts a pane running a program, never a plain login shell, with `ZMX_HOLD_UNTIL_ATTACH`
+  and `RemoteOperation.attachesPane` and `AttachedForward.attachesPane` (restart, a scratch with a command); other
+  paths that start only a plain shell send none. An attached row's `session.split` sends it in every mode for its focus
+  effect: a Mac origin then leaves its focused pane alone, as it does for a remote window's split.
+  A restart of a pane the window's deck does not lay out sends none either (`Session.rendersPane`); zoom and the
+  Dashboard are not counted. agterm-server binds it per request (`AttachIntent`) and starts a pane running a program, never a plain login shell, with `ZMX_HOLD_UNTIL_ATTACH`
   (`ServerPanes.attachHoldSeconds`, 30 s); a Mac origin holds nothing, since its panes attach locally. A create
   without it starts at once.
 - Reopening an attached row's session or an entry of a remote window sends it too: a Live-mode Mac then sets
@@ -2411,7 +2415,7 @@ It reads `lastAppliedIsDark`. Refuse it outside XCUITest; provide no CLI or skil
   An attached page companion's reopen also covers its already open parent, since `RemoteTree` lists a page only
   with its parent; a terminal companion attaches alone and leaves the parent as it is.
   A plain `recent.open` leaves the split's shell, and the command it replays, until the split is shown.
-  It is a timing request with no state, so it has no read-back. An older server drops the field and starts
+  It is a timing request with no state, so it has no read-back; on `session.split` its effect reads as `splitFocused`. An older server drops the field and starts
   its program at once, an older Mac leaves a reopened hidden split unstarted, so an attached row's reopen times out;
   a stale far `agtermctl` refuses the flag before sending, and only that `refusedArguments` reply is rerun
   once without it (`ControlServer.runRemoteControl`; `RemoteCatalogActions.send` keeps its operation id).
@@ -3055,6 +3059,10 @@ It reads `lastAppliedIsDark`. Refuse it outside XCUITest; provide no CLI or skil
   standalone `RemoteSession.forwardCommand` runs it too, or its forward outlives the link with the page's port dead.
   Structural actions go to the server through `RemoteCatalogActions` and are disabled while disconnected,
   never queued; `RemoteWindowViewState` keeps what this Mac detached and its kept views.
+- `workspace.new` sent by a remote window holds the host's reply until the window shows the workspace, 5 s at most, so
+  the next command can name it; without `--collapsed` it then becomes current and joins an enabled filter (`adoptWhenShown`), as locally.
+  A selection, target or filter change made meanwhile wins. Past the 5 s it answers ok all the same, since an error
+  would make a script create a second one, and until the window catches up `active` is still the previous workspace.
 - A catalog session's `name` is its resolved label and `customName` its manual name, `""` when it has none.
   A remote window's terminal row takes `customName` as its own, so an unnamed row follows its terminal title as a
   local one does (#991); a page row takes `name`. An omitted `customName` marks an older server, whose `name` is
@@ -3083,7 +3091,7 @@ It reads `lastAppliedIsDark`. Refuse it outside XCUITest; provide no CLI or skil
   `HtmlBridge.phoneRefusal` refuses a request that would act on it:
   - a session or `surface.*` command with no target, a window alone or `targets` it ignores, and `active` or a blank in any session address;
   - a `workspace.*` command, bar `new` and `filter`, without a named target, and `active` or a blank as the `workspace` of
-    `session.move`, `session.companion.promote` and `msg.send`; `root` needs a named window where it would be the frontmost one's;
+    `session.move`, `session.companion.promote` and `msg.send` or the anchor of `workspace.new`; `root` needs a named window where it would be the frontmost one's;
   - a window in a field the command does not read, or a blank one, which would reach the frontmost window (`misplacesWindow`):
     `window.*` reads only the target, `HtmlBridge.windowScoped` only `args.window`, `sidebar` and `window.go` neither; unaddressed, `sidebar`,
     `sidebar.mode`, `window.go` and `window.remote.dismiss|reconnect` still act on the frontmost window;

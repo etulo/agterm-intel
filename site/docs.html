@@ -299,6 +299,15 @@ A session's right-click context menu.
 </figcaption>
 </figure>
 <p><strong>Several rows at once.</strong> Shift-click and ⌘-click select several sessions. Right-clicking inside the selection keeps it, so <strong>Flag</strong>, <strong>Tint</strong>, <strong>Close</strong> and <strong>Move to</strong> act on all of them; right-clicking a row outside it narrows the menu to that row. Dragging moves the selection, and dragged sessions keep running.</p>
+<p>A script reads the selected sessions as <code>sidebarSelection</code> in <code>agtermctl tree --json</code>: their ids in sidebar order, or the active session alone when only one is selected. This one closes the selection:</p>
+<pre><code>#!/bin/sh
+targets=$(agtermctl tree --json --window &quot;$AGT_WINDOW_ID&quot; --socket &quot;$AGT_SOCKET&quot; |
+  jq -r &#39;.result.tree.sidebarSelection | select(length &gt; 1) | map(&quot;--target &quot; + .) | join(&quot; &quot;)&#39;)
+[ -n &quot;$targets&quot; ] || { echo &quot;select at least two sessions&quot; &gt;&amp;2; exit 1; }
+agtermctl session close --undoable $targets --window &quot;$AGT_WINDOW_ID&quot; --socket &quot;$AGT_SOCKET&quot;</code></pre>
+<p>Bind it to a key in <code>keymap.conf</code>. <code>--error-hud</code> shows the script's message when it refuses:</p>
+<pre><code>command &quot;Close selected&quot; ctrl+a&gt;x --error-hud ~/.config/agterm/scripts/close-selected.sh</code></pre>
+<p>It stops unless at least two sessions are selected, since otherwise it would close the session you are in. <code>--undoable</code> gives the close the same undo as ⌘W, when undo is on in Settings. Closing a session closes its companions too, selected or not.</p>
 <h3 id="workspaces-top-level">Top-Level Sessions</h3>
 <p>The top-level sessions are the sessions outside any workspace, for a shell that belongs to no project. Menus name the group <strong>Top-Level Sessions</strong>.</p>
 <ul>
@@ -799,7 +808,7 @@ agtermctl session new --remote srv --window &quot;$win&quot;                   #
 <tbody>
 <tr>
 <td>layout</td>
-<td>two remote panes follow the other Mac's split direction, hide and show, and swaps; a split opened there later attaches here into an empty split slot; a replica closed here stays closed</td>
+<td>two remote panes follow the other Mac's split direction, hide and show, and swaps; a split opened there later attaches here into an empty split slot; a split shown or hidden from here leaves the focused pane on the other Mac as it was; a replica closed here stays closed</td>
 </tr>
 <tr>
 <td>status</td>
@@ -1701,6 +1710,7 @@ addEventListener(&#39;agterm:files&#39;, (e) =&gt; {
 <li><code>--target</code> defaults to <code>active</code>, so the current session rarely needs naming.</li>
 <li>For a session, <code>active</code> is the selected one. For a workspace, it is the one a new session lands in: a workspace you just created in the foreground, else the one the focus filter shows alone in the sidebar tree when it hides the selected session or nothing is selected, else the selected session's (the top-level sessions for one of them), else the last named workspace, else the top-level sessions. <code>root</code> names the top-level sessions; see <a href="/commands#workspace">the workspace commands</a> for which take it.</li>
 <li>A new workspace stays the target until the selection changes (to another session or to none), or until you delete it or hide it with the workspace filter. <code>workspace select</code> moves the target to the one you name, an empty one included. So <code>session new</code> right after <code>workspace new</code> lands in the new workspace.</li>
+<li>On an agterm-server host <code>workspace new</code> does not guarantee that the new workspace becomes <code>active</code>, so pass the id it prints: <code>session new --workspace "$ws"</code>.</li>
 <li><code>--window</code> addresses another window's tree; see <a href="#agtermctl-windows">Windows</a>.</li>
 </ul>
 <h3 id="agtermctl-output">Output and exit codes</h3>
@@ -1792,6 +1802,7 @@ agtermctl session close --target 9f3c --undoable      # with ⌘W&#39;s undo tim
 <pre class="bash"><code>agtermctl workspace go --to next          # select the next workspace&#39;s first session
 agtermctl workspace move --to top
 agtermctl workspace new work --collapsed  # created closed; fill it with session new --no-select
+agtermctl workspace new work --after active  # right after the current workspace (--before to precede)
 agtermctl workspace collapse --target 9f3c   # workspace expand reopens it</code></pre>
 <p><strong>Focus a set of workspaces</strong></p>
 <pre class="bash"><code>agtermctl workspace focus on              # mark this one alone and filter to it (on | off | toggle | add)

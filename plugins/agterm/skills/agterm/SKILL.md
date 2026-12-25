@@ -133,7 +133,8 @@ the read side of `browser links`), `sidebarFlaggedLayout` (`flat`, `plain` or `t
 the read side of `sidebar flagged-layout`), `sidebarDensity` (`default` or `compact`, app-wide — the read side of
 `sidebar density`), `sidebarWorkspaceWeight` (`light`, `regular`, `medium`, `semibold` or `bold`, app-wide — the
 read side of `sidebar workspace-weight`), `flaggedOrder` (the window's flagged session ids in the flat list's
-saved order — the read side of `session flag move`, omitted when nothing is flagged), `sidebarWidth` (the sidebar divider position in
+saved order — the read side of `session flag move`, omitted when nothing is flagged), `sidebarSelection` (the ids of the sessions selected in the
+sidebar, in sidebar order; normally one, several for a multi-selection), `sidebarWidth` (the sidebar divider position in
 points — the read side of `sidebar width`, on `tree` only), `sidebarPanel` (the window's sidebar panel, omitted
 with none), `workspaceFilter`, `quickVisible` (whether the
 quick terminal is shown — the read side of the write-only `quick` command; app-level, so every window
@@ -349,9 +350,10 @@ cursor, a refused connection is retried with that cursor for about 30 s before t
 Without a cursor, a refused connection exits at once. There is no
 terminal-output event stream.
 
-**workspace** — `workspace new [name] [--collapsed]` (`--collapsed` creates it closed in the sidebar so you can fill
+**workspace** — `workspace new [name] [--collapsed] [--after WID | --before WID]` (`--collapsed` creates it closed in the sidebar so you can fill
 it with `session new --no-select` without it opening, and keeps it out of the focus set; a plain create
-joins the marked set while the filter is applied, so it is visible) · `workspace rename <name>` ·
+joins the marked set while the filter is applied, so it is visible; `--after`/`--before` place it beside another
+workspace instead of last) · `workspace rename <name>` ·
 `workspace delete` (the last workspace too; the top-level sessions stay) · `workspace select` ·
 `workspace go --to next|prev` (step the CURRENT workspace one place through the sidebar's visible order, wrapping,
 and select the first session of the one it lands on — relative, so no `--target`, and unaffected by

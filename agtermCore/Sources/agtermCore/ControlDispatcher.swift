@@ -384,12 +384,17 @@ public struct ControlDispatcher {
     private func dispatchWorkspaceCommand(_ request: ControlRequest) -> ControlResponse {
         switch request.cmd {
         case .workspaceNew:
-            switch Self.creationTint(request.args) {
+            let args = request.args
+            if args?.after != nil, args?.before != nil {
+                return ControlResponse(ok: false, error: "use either --after or --before, not both")
+            }
+            switch Self.creationTint(args) {
             case .failure(let rejection):
                 return ControlResponse(ok: false, error: rejection.message)
             case .success(let tint):
-                return actions.createWorkspace(window: request.args?.window, name: request.args?.name,
-                                               collapsed: request.args?.collapsed ?? false, tint: tint)
+                return actions.createWorkspace(ControlWorkspaceCreateOptions(
+                    window: args?.window, name: args?.name, collapsed: args?.collapsed ?? false,
+                    after: args?.after, before: args?.before, tint: tint))
             }
         case .workspaceSelect:
             return actions.selectWorkspace(request.target, window: request.args?.window)
@@ -458,7 +463,7 @@ public struct ControlDispatcher {
                 axis = nil
             }
             return actions.splitSession(request.target, window: request.args?.window,
-                                        mode: request.args?.mode, axis: axis)
+                                        mode: request.args?.mode, axis: axis, focus: request.args?.attachPending != true)
         case .sessionSplitClose:
             return actions.closeSessionSplit(request.target, window: request.args?.window)
         case .sessionSwap:

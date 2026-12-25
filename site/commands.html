@@ -212,9 +212,10 @@
             <code>workspace select</code>, until the selection changes, <code>workspace select</code> names a workspace
             that has sessions, that workspace is deleted, or the workspace filter hides it; otherwise the selected
             session's workspace, otherwise the last one. A background create (<code>workspace new --collapsed</code>,
-            <code>session new --create-workspace --no-select</code>) never takes it, and the tree's workspace
-            <code>active</code> flag reads the selected session's workspace only, so right after a foreground create the
-            two can name different workspaces.
+            <code>session new --create-workspace --no-select</code>) never takes it. The tree's workspace
+            <code>active</code> flag follows the same rule. On an agterm-server host
+            <code>workspace new</code> does not guarantee that the new workspace becomes <code>active</code>, so pass the
+            id it prints.
           </p>
           <p>
             <code class="nowrap">--window &lt;id|prefix|active&gt;</code>
@@ -436,6 +437,10 @@
               <code class="nowrap">sidebar workspace-weight</code>; app-wide),
               <code>flaggedOrder</code> (the window's flagged session ids in the flat list's saved order, the read side
               of <code class="nowrap">session flag move</code>; omitted when nothing is flagged),
+              <code>sidebarSelection</code> (the ids of the sessions selected in the window's sidebar, in sidebar order: the
+              active session alone, or every session of a multi-selection. A selected session in a folded workspace is
+              listed too, one the current view filters out is not, and the list is empty when nothing is selected;
+              omitted by an agterm-server host),
               <code>sidebarWidth</code> (the sidebar divider position in points, the read side of
               <code class="nowrap">sidebar width</code>, reported here and not on
               <code class="nowrap">window list</code>), <code>sidebarPanel</code> (the window's sidebar panel:
@@ -562,7 +567,8 @@
 
           <div class="cmd">
             <div class="sig">
-              agtermctl workspace new [name] [--collapsed] [--tint COLOR [--tint-on PARTS]] [--window W]
+              agtermctl workspace new [name] [--collapsed] [--after WID | --before WID] [--tint COLOR [--tint-on PARTS]]
+              [--window W]
             </div>
             <div class="wire">workspace.new</div>
             <p>
@@ -570,7 +576,12 @@
               <code>--collapsed</code> creates it closed in the sidebar tree, so a script can fill it with
               <code class="nowrap">session new --no-select</code> without it opening — and for the same reason a
               collapsed create stays OUT of the workspace focus set. A plain create instead joins the marked set while
-              the filter is applied, so a foreground workspace is never hidden behind it. <code>--tint</code> creates it
+              the filter is applied, so a foreground workspace is never hidden behind it.
+              <code class="nowrap">--after WID</code> / <code class="nowrap">--before WID</code> place it right after or
+              before an anchor workspace (id, unique prefix, or <code>active</code>) of the window it is created in;
+              without either it goes last. The top-level sessions are refused as an anchor. An agterm or agterm-server
+              still running a version without these flags ignores them and puts the workspace last.
+              <code>--tint</code> creates it
               with a row tint, placed by <code>--tint-on</code> as in <code class="nowrap">workspace tint --on</code>;
               an invalid value creates nothing. <strong>Returns</strong> <code>result.id</code>.
             </p>
@@ -1387,7 +1398,7 @@
 
           <div class="cmd">
             <div class="sig">
-              agtermctl session split [on|off|toggle] [--axis vertical|horizontal] [--target T] [--window W]
+              agtermctl session split [on|off|toggle] [--axis vertical|horizontal] [--target T] [--window W] [--attach-pending]
             </div>
             <div class="wire">session.split</div>
             <p>
@@ -1398,7 +1409,9 @@
               back via the session node's <code>split</code> (shown) and <code>hasSplit</code> (exists at all); a hidden
               split reads <code>split: false</code> with the pane still alive, and <code>agtermctl tree</code> tags it
               <code>(split hidden)</code>. On a session attached from another host, <code>split</code> and
-              <code>split close</code> run on that host, and a split it opens attaches here.
+              <code>split close</code> run on that host, and a split it opens attaches here. On a Mac there,
+              showing or hiding the split leaves the focused pane as it was, which is what
+              <code>--attach-pending</code> asks for.
             </p>
           </div>
 
@@ -4747,7 +4760,7 @@
             <code>duplicate</code>, <code>scratch</code> and <code>restart</code> makes agterm-server hold the program a
             new terminal pane starts, not a plain shell, until a terminal attaches, at most 30 seconds, so a program's
             startup terminal queries can get answers. A Mac accepts it and ignores it there; on <code>recent open</code>
-            it starts hidden splits. agterm sends it when it creates, restarts or reopens a pane it will attach; see <a href="/docs#remote-window">Open a remote window</a> for a
+            it starts hidden splits, and on <code>session split</code> it leaves the focus alone. agterm sends it when it creates, restarts, reopens or splits a pane it will attach; see <a href="/docs#remote-window">Open a remote window</a> for a
             command created on the server without it.
           </p>
           <p class="note">

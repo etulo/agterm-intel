@@ -2,7 +2,8 @@ import Foundation
 import Observation
 
 /// RemoteSessionPlacement is where `RemoteOperation.moveSession` puts a session: another workspace, beside an
-/// anchor session, or one step within its own workspace (`up`, `down`, `top`, `bottom`).
+/// anchor session, or one step within its own workspace (`up`, `down`, `top`, `bottom`). A new workspace takes only
+/// `after` and `before`, naming a workspace.
 public enum RemoteSessionPlacement: Equatable, Sendable {
     case workspace(UUID)
     case after(UUID)
@@ -126,8 +127,8 @@ public enum RemoteOperation: Equatable, Sendable {
     case setTint(UUID, ControlTintUpdate)
     case setWorkspaceFlag(UUID, on: Bool)
     case setWorkspaceTint(UUID, ControlTintUpdate)
-    /// newWorkspace starts collapsed on this Mac when `collapsed` is set; folds are each Mac's own.
-    case newWorkspace(name: String?, collapsed: Bool = false, tint: SidebarTint? = nil)
+    /// newWorkspace starts collapsed on this Mac when `collapsed` is set; folds are each Mac's own. A nil placement appends.
+    case newWorkspace(name: String?, collapsed: Bool = false, tint: SidebarTint? = nil, placement: RemoteSessionPlacement? = nil)
     case renameWorkspace(UUID, name: String)
     case deleteWorkspace(UUID)
     case moveWorkspace(UUID, to: String)
@@ -270,7 +271,8 @@ public enum RemoteOperation: Equatable, Sendable {
         case .setTint(let id, let update): ["session", "tint"] + update.words + ["--target", id.uuidString]
         case .setWorkspaceFlag(let id, let on): ["workspace", "flag", on ? "on" : "off", "--target", id.uuidString]
         case .setWorkspaceTint(let id, let update): ["workspace", "tint"] + update.words + ["--target", id.uuidString]
-        case .newWorkspace(_, let collapsed, let tint): ["workspace", "new"] + (collapsed ? ["--collapsed"] : []) + (tint?.creationWords ?? [])
+        case .newWorkspace(_, let collapsed, let tint, let placement):
+            ["workspace", "new"] + (collapsed ? ["--collapsed"] : []) + (placement?.words ?? []) + (tint?.creationWords ?? [])
         case .renameWorkspace(let id, _): ["workspace", "rename", "--target", id.uuidString]
         case .deleteWorkspace(let id): ["workspace", "delete", "--target", id.uuidString]
         case .moveWorkspace(let id, let step): ["workspace", "move", "--target", id.uuidString, "--to", step]
@@ -290,7 +292,7 @@ public enum RemoteOperation: Equatable, Sendable {
     var operands: [String] {
         switch self {
         case .renameSession(_, let name), .renameWorkspace(_, let name): [name]
-        case .newWorkspace(let name, _, _): name.map { [$0] } ?? []
+        case .newWorkspace(let name, _, _, _): name.map { [$0] } ?? []
         case .moveSession(_, .workspace(let workspace)), .moveSessions(_, .workspace(let workspace)),
              .promoteCompanion(_, .workspace(let workspace)): [workspace.uuidString]
         case .reopenRecent(let id?): [id]
@@ -332,8 +334,8 @@ public struct PreparedRemoteOperation: Equatable, Sendable {
     let panes: [UUID]?
     /// scratch is the session's scratch identity, or `none`, when the operation replaces it.
     let scratch: String?
-    /// selection is the window's selected row when the operation was asked for.
-    let selection: UUID?
+    /// choice is the window's selected row, target and filter when the operation was asked for.
+    let choice: WorkspaceChoice?
     /// attachesPane is the operation's own, false for a restart of a pane this window does not lay out, which no
     /// terminal would attach to release.
     let attachesPane: Bool
@@ -479,7 +481,7 @@ public final class RemoteCatalogActions {
             attaches = OverlayPane(rawValue: pane.rawValue).map { row?.rendersPane($0) == true } ?? false
         }
         return .ready(PreparedRemoteOperation(operation: operation, sent: CatalogPosition(epoch: catalog.epoch, rev: catalog.rev),
-                                              panes: panes, scratch: scratch, selection: mirror.selectedSessionID,
+                                              panes: panes, scratch: scratch, choice: mirror.workspaceChoice,
                                               attachesPane: attaches))
     }
 
@@ -523,10 +525,11 @@ public final class RemoteCatalogActions {
             settle(opID, reply.result?.receipt)
             if reply.ok { claimLead(operation.claimedRows(reply.result) + undone, newSplit: newSplit) }
             if selectingCreated, reply.ok, let id = reply.result?.id.flatMap(UUID.init(uuidString:)) {
-                mirror.selectWhenShown(id, from: prepared.selection, recordsHistory: recordsHistory)
+                mirror.selectWhenShown(id, from: prepared.choice?.selection, recordsHistory: recordsHistory)
             }
-            if case .newWorkspace(_, true, _) = operation, reply.ok, let id = reply.result?.id.flatMap(UUID.init(uuidString:)) {
-                mirror.collapseWhenShown(id)
+            if case .newWorkspace(_, let collapsed, _, _) = operation, reply.ok, let id = reply.result?.id.flatMap(UUID.init(uuidString:)) {
+                if collapsed { mirror.collapseWhenShown(id) } else if let asked = prepared.choice { mirror.adoptWhenShown(id, since: asked) }
+                await untilShown(workspace: id)
             }
             if reply.ok, reply.result?.undoable == true, let undoID = reply.result?.undoID {
                 noteUndo(undoID, rows: reply.result?.closed?.compactMap(UUID.init(uuidString:)) ?? [])
@@ -537,6 +540,17 @@ public final class RemoteCatalogActions {
             return ControlResponse(ok: false, error: "\(host) did not answer \(operation.label); its outcome is unknown until \(host) can be asked")
         }
     }
+
+    /// untilShown holds a create's answer until the window shows the workspace, so the next command can name it or land
+    /// in it. The reply can come before the catalog change; a late one is answered as created without it.
+    private func untilShown(workspace id: UUID) async {
+        let deadline = ContinuousClock.now + Self.showLimit
+        while !mirror.shows(workspace: id), !stopped, mirror.state == .connected, !Task.isCancelled, ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+    }
+
+    private static let showLimit: Duration = .seconds(5)
 
     /// takeUndo removes and answers the newest undo id whose grace can still be running on the server.
     public func takeUndo() -> String? {
@@ -691,10 +705,11 @@ public final class RemoteCatalogActions {
         return asked
     }
 
-    // what an origin too old for `operation` lacks: its own command, or a page row flag its CLI refused;
-    // an older running server can silently ignore --accept-files, so only a CLI refusal settles that case
+    // what an origin too old for `operation` lacks: its own command, or a page row or workspace placement flag its
+    // CLI refused; an older running server can silently ignore those flags, so only a CLI refusal settles that case
     private static func tooOld(_ outcome: Outcome, for operation: RemoteOperation) -> String? {
         if let (command, what) = operation.ownCommand, tooOld(outcome, for: command) { return what }
+        if case .refusedArguments = outcome, case .newWorkspace(_, _, _, _?) = operation { return "workspace new --after or --before" }
         if case .refusedArguments = outcome, case .newPage(_, let companion, let page) = operation {
             if page.options.acceptFiles { return "--accept-files" }
             if case .markdown = page.source { return companion ? "--markdown with --companion" : "--markdown with --page" }

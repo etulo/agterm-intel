@@ -145,7 +145,8 @@ waits forever on an absent app. SIGINT and SIGTERM use normal process behavior.
   session is outside it or nothing is selected, that one; else the selected session's workspace (the top-level sessions when the selected session is one of
   them), else the last named workspace, else the top-level sessions. A background create (`workspace new --collapsed`,
   `session new --create-workspace --no-select`) never takes it. The tree workspace node's `active` flag
-  reads this same resolution, so it names what `--target active` resolves to.
+  reads this same resolution, so it names what `--target active` resolves to. On an agterm-server host
+  `workspace new` does not guarantee that the new workspace becomes `active`: pass the id it prints.
 - **For an agent, `active` is the USER's GUI-selected session, not yours.** Your shell is
   `$AGTERM_SESSION_ID`; the user is usually on a different session while you work. Pass
   `--target "$AGTERM_SESSION_ID"` on any session-scoped command (`session overlay open`, `session scratch`,
@@ -386,7 +387,10 @@ of `sidebar flagged-layout`; app-wide, so every window reports the same value, u
 too), `sidebarDensity` (`default` or `compact` — the sidebar row spacing, the read side of `sidebar density`;
 app-wide), `sidebarWorkspaceWeight` (`light`, `regular`, `medium`, `semibold` or `bold` — the font weight of workspace
 names, the read side of `sidebar workspace-weight`; app-wide), `flaggedOrder` (the window's flagged session ids in the flat list's saved order, the read side of
-`session flag move`; omitted when nothing is flagged), `sidebarWidth` (the sidebar divider position in points, the read side of
+`session flag move`; omitted when nothing is flagged), `sidebarSelection` (the ids of the sessions selected in the window's
+sidebar, in sidebar order: the active session alone, or every session of a multi-selection; a selected session in a folded
+workspace is listed too, one the current view filters out is not; empty when nothing is selected, omitted by an
+agterm-server host. A script acting on several checks the length first, since one session is normally listed), `sidebarWidth` (the sidebar divider position in points, the read side of
 `sidebar width`, reported here and nowhere else), `sidebarPanel` (the window's sidebar panel: `id`, `file`, `cwd`,
 `javascript` and `collapsed` (each present only when true), the requested `height`, the page's untrusted `title`, `state` — `loading`, `loaded` or
 `failed` — and `error`; omitted when the window has none), `workspaceFilter` (whether the window's workspace focus filter is currently APPLIED —
@@ -432,14 +436,18 @@ of the sidebar. `root` names it wherever a workspace is expected: `session new -
 `active` resolves to it when it is the current container (Addressing above). The commands that act on one named
 workspace (rename, delete, select, move, collapse, expand, tint and detach) refuse it, by `root`, id, prefix or `active`, with `top-level sessions are not a workspace`.
 
-- `workspace new [name] [--collapsed] [--tint COLOR [--tint-on PARTS]] [--window W]` — create a workspace; returns its id. Name defaults
+- `workspace new [name] [--collapsed] [--after WID | --before WID] [--tint COLOR [--tint-on PARTS]] [--window W]` — create a workspace; returns its id. Name defaults
   to an auto-generated one. `--collapsed` creates it CLOSED in the sidebar tree so a script can build a
   workspace and fill it with `session new --no-select` without it ever opening (a fresh workspace is
   expanded by default), and for the same reason a `--collapsed` create is kept OUT of the workspace focus
   set — it never widens a marked working set. A PLAIN `workspace new` while the filter is applied JOINS
   the marked set instead, so a foreground create is visible rather than hidden behind the filter (the
   same auto-reveal the GUI's New Workspace button has). Read the state back from the tree workspace
-  node's `collapsed` flag, and the membership from its `focused` flag. `--tint`/`--tint-on` create it with a
+  node's `collapsed` flag, and the membership from its `focused` flag. `--after WID`/`--before WID` place it
+  right after or before an anchor workspace (id, prefix or `active`) of the window it is created in, so pass
+  `--window` when the anchor is in another one; without either it goes last. `root` is refused as an anchor.
+  An app or server still running a version without these flags ignores them and appends, so read the position back
+  from the order of the tree's workspaces. `--tint`/`--tint-on` create it with a
   row tint, as `workspace tint` sets one; `--tint-on` without `--tint` is refused, and an invalid value
   creates nothing.
 - `workspace rename <name> [--target] [--window W]`.
@@ -879,12 +887,13 @@ error keeps those names for compatibility.
   matches) and `result.text` (the counter string: "N of M", "M matches", or "no matches"); the count
   settles asynchronously, so the command waits briefly for it. Without `--json` it prints `result.text`
   (or `ok` on close / an empty bar).
-- `session split [on|off|toggle] [--axis vertical|horizontal] [--target] [--window W]` - second shell.
+- `session split [on|off|toggle] [--axis vertical|horizontal] [--target] [--window W] [--attach-pending]` - second shell.
   `vertical` means left/right and `horizontal` means top/bottom. Omitting `--axis` preserves the current
   axis and keeps the legacy left/right default for a new split. `off` hides but keeps the shell alive;
   tearing it down takes `session split close` or the shell's own exit. Unknown modes and axes error.
   On a session attached from another host, `split` and `split close` run on that host, and a split it opens
-  attaches here.
+  attaches here. On a Mac there, showing or hiding the split leaves the focused pane as it was, which is what
+  `--attach-pending` asks for.
 - `session split close [--target] [--window W]` — tear the split pane down: the surface dies, whatever it
   runs dies with it, and `hasSplit`/`splitRatio`/`splitFocused` drop out of `tree`. Reaches a HIDDEN pane
   too, which is what `session type --pane right $'exit\n'` cannot do once the pane is past a prompt
@@ -1921,8 +1930,8 @@ the Mac showing it; `catalog` is served by agterm-server and by that other Mac.
 - `--attach-pending` on `session new`, `duplicate`, `scratch` and `restart`: agterm-server holds the program a new
   terminal pane starts (not a
   plain shell) until a terminal attaches, at most 30 s, so its startup terminal queries can get answers. A Mac ignores it, except
-  on `recent open`, where it starts hidden splits. agterm sends it when it
-  creates, restarts or reopens a pane it will attach; a command created on the server without it starts at once (user guide,
+  on `recent open`, where it starts hidden splits, and on `session split`, where it leaves the focus alone. agterm sends it when it
+  creates, restarts, reopens or splits a pane it will attach; a command created on the server without it starts at once (user guide,
   Open a remote window).
 - On agterm-server: one window (the catalog, `--window` takes its id or `active`); `NAME is not available on
   agterm-server` for every command it does not serve (window mutations, sidebar, font, theme, keymap, quick,
@@ -2350,7 +2359,8 @@ pins the panels under its session list, a tab per window, folded until opened th
 runs its scripts, on the phone only while unfolded, and reloads when the panel does. A command from the phone must name what it acts on by id: a session command its session, a `surface.*`
 command its surface id from `tree`, a `workspace.*` command (bar `new` and `filter`) its workspace, `recent.open` its entry. With no id, only a window, or
 `active` it is refused and the phone shows why, so give panel buttons an explicit `data-agterm-target`. `active` is refused
-as the `workspace` of `session.move`, `session.companion.promote` and `msg.send` too; `root` as the target of a
+as the `workspace` of `session.move`, `session.companion.promote` and `msg.send`, and as the `after` or `before` of
+`workspace.new`, too; `root` as the target of a
 `workspace.*` command needs a `window`; `session.go` and `workspace.go` are always refused.
 A command for a window that names none acts on the panel's own. To name another, `window.*` takes it as the target and the rest
 (`sidebar.panel.*`, `sidebar.width`, `workspace.new`, `session.new`) as `window`; in the wrong field, or blank, it is refused.
