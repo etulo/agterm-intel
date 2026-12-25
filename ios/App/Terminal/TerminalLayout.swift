@@ -1,7 +1,6 @@
 import CoreGraphics
 
-/// TerminalGrid sizes the pane from its laid-out area. The keyboard never counts: it covers the pane and the view moves
-/// so the cursor row shows, while the grid, and with it the program's layout, stays the same.
+/// TerminalGrid sizes the pane from its laid-out area, which the keyboard and the key row shrink.
 enum TerminalGrid {
     static func fit(_ size: CGSize, cell: CGSize) -> (cols: Int, rows: Int) {
         guard cell.width > 0, cell.height > 0 else { return (2, 2) }
@@ -12,6 +11,26 @@ enum TerminalGrid {
     static func shift(cursorRow: Int?, cell: CGSize, visible: CGFloat) -> CGFloat {
         guard let cursorRow else { return 0 }
         return max(0, CGFloat(cursorRow + 1) * cell.height - visible)
+    }
+
+    /// fitSize is the largest font size in `range` at which a `cols` by `rows` grid fits `size`, else the smallest.
+    static func fitSize(cols: Int, rows: Int, in size: CGSize, range: ClosedRange<CGFloat>, cell: (CGFloat) -> CGSize) -> CGFloat {
+        let fits = stride(from: range.upperBound, to: range.lowerBound, by: -0.5).first { candidate in
+            let box = cell(candidate)
+            return CGFloat(cols) * box.width <= size.width && CGFloat(rows) * box.height <= size.height
+        }
+        return fits ?? range.lowerBound
+    }
+
+    /// following moves `origin` the least that shows `cell` within `visible`, then keeps it within `content`.
+    static func following(_ origin: CGPoint, cell: CGRect?, content: CGSize, visible: CGSize) -> CGPoint {
+        var next = origin
+        if let cell {
+            next.x = min(max(next.x, cell.maxX - visible.width), cell.minX)
+            next.y = min(max(next.y, cell.maxY - visible.height), cell.minY)
+        }
+        return CGPoint(x: min(max(0, next.x), max(0, content.width - visible.width)),
+                       y: min(max(0, next.y), max(0, content.height - visible.height)))
     }
 }
 
@@ -30,9 +49,23 @@ struct TerminalSelection: Equatable {
     var first: Point { min(anchor, end) }
     var last: Point { max(anchor, end) }
 
-    func contains(x: Int, y: Int) -> Bool {
-        let point = Point(x: x, y: y)
-        return first <= point && point <= last
+    func joined(with other: TerminalSelection) -> TerminalSelection {
+        TerminalSelection(anchor: min(first, other.first), end: max(last, other.last))
+    }
+
+    func moved(rows: Int) -> TerminalSelection {
+        TerminalSelection(anchor: .init(x: anchor.x, y: anchor.y + rows), end: .init(x: end.x, y: end.y + rows))
+    }
+
+    /// widened takes the whole of a wide character that either end cuts in half.
+    func widened(in frame: VTFrame) -> TerminalSelection {
+        func cell(_ point: Point) -> VTCell? {
+            guard frame.cells.indices.contains(point.y), frame.cells[point.y].indices.contains(point.x) else { return nil }
+            return frame.cells[point.y][point.x]
+        }
+        let from = cell(first)?.spacer == true ? Point(x: first.x - 1, y: first.y) : first
+        let to = cell(last)?.wide == true ? Point(x: last.x + 1, y: last.y) : last
+        return anchor <= end ? TerminalSelection(anchor: from, end: to) : TerminalSelection(anchor: to, end: from)
     }
 
     /// Span is the selected columns of one row.
@@ -63,7 +96,7 @@ struct TerminalSelection: Equatable {
         for span in spans {
             let row = frame.cells[span.y]
             if span.to < row.count {
-                line += row[span.from...span.to].map { $0.spacer ? "" : ($0.text.isEmpty ? " " : $0.text) }.joined()
+                line += row[span.from...span.to].map { $0.spacer || $0.filler ? "" : ($0.text.isEmpty ? " " : $0.text) }.joined()
             }
             if span != spans.last, span.y < frame.wraps.count, frame.wraps[span.y] { continue }
             lines.append(Self.trimmed(line))

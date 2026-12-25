@@ -102,6 +102,10 @@ paths:
   The archive's own .app is development-signed (`aps-environment` development), which the push relay rejects.
   An "Unable to Verify App" that a retry does not clear was once a stuck Secure Enclave attestation,
   fixed by restarting the phone.
+  The export fails while the Mac screen is locked; wait for the unlock, which
+  `ioreg -n Root -d1 -a | plutil -extract IOConsoleUsers.0.CGSSessionScreenIsLocked raw -` reports as anything but `true`.
+  To check push on the installed build, ask Eugene a real AskUserQuestion at once while he locks the phone; the alert
+  reaching the lock screen is the pass.
 - A TestFlight archive is built from the release tag's commit after `scripts/setup-ios.sh` and `xcodegen generate` in
   `ios/`, with `ios/Package.resolved` swapped into `agtermCore/Package.resolved` and restored after, as
   `scripts/test-ios.sh` does. Archive Release for `generic/platform=iOS` with `-onlyUsePackageVersionsFromResolvedFile`,
@@ -116,6 +120,10 @@ paths:
   After an agent-browser update, the next call restarts its daemon (`Daemon version mismatch detected, restarting...`)
   and drops the login.
   Computer use cannot do it: it grants browsers view-only access.
+- After an upload, wait for `Ready to Submit` under the version's own heading on the TestFlight builds page: a
+  processed build leaves the Build Uploads table, so a wait on its `Processing` row there never ends.
+  Then Add Group on that build ▸ `Beta testers` opens What to Test, and Submit for Review there finishes it.
+  What to Test is an editable `div`, not a `textarea`: `agent-browser fill` works on its snapshot ref only.
 - A TestFlight upload (`-exportArchive` with method `app-store-connect`, destination `upload`) runs with
   `PATH=/usr/bin:/bin:/usr/sbin:/sbin`: Homebrew's `rsync` earlier in PATH fails the export with `Copy failed`.
   `Failed to Use Accounts` with Xcode ▸ Settings ▸ Accounts signed in means the command line sees no account
@@ -137,5 +145,11 @@ paths:
 - `AGTERM_SSH_FIXTURE` exists only in Debug builds, and the `agtermctl` on PATH is Release.
   Run `phone pair --address <LAN IP> --port 2422` with the Debug bundle's `agtermctl` by full path and both
   variables; the Release one ignores the fixture and edits the real keys file.
+- The phone's commands run the PATH `agtermctl`, and `~/.zshenv` puts Homebrew's Release one first, so a command
+  newer than it answers "too old". Give the fixture a `ForceCommand` script that prepends the Debug bundle's
+  `Contents/MacOS` and runs `"$SSH_ORIGINAL_COMMAND"` with `/bin/sh -c`; a running phone link keeps the old config
+  until the app reconnects.
+  `phone pair` refuses an sshd with `ForceCommand`: pair against a copy of the config without it, then restart sshd
+  with the full config.
 - Before creating the sessions the phone should open, run the Debug `agtermctl restore mode live --socket
   <state>/agterm.sock` and relaunch: a Mac host must be in Live mode, and a pane joins zmx only when it is created.

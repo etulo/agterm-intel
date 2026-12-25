@@ -4,8 +4,12 @@ import SwiftUI
 struct HostsView: View {
     let model: HostsModel
     @State private var adding = false
-    @State private var path: [Route] = []
+    @State private var settings = false
+    @State private var path: [Route]
     @State private var failure: String?
+    @State private var renaming: Host?
+    @State private var newName = ""
+    @AppStorage(PhoneLook.key) private var look = PhoneLook.system
 
     /// Route is a screen pushed over the host list.
     enum Route: Hashable {
@@ -13,6 +17,13 @@ struct HostsView: View {
         case mismatch(Host.ID)
         case pane(Host.ID, PaneSession)
         case page(Host.ID, PageSession)
+    }
+
+    init(model: HostsModel) {
+        self.model = model
+        // an only host opens at launch; an empty path is the host list
+        let hosts = model.store.hosts
+        _path = State(initialValue: hosts.count == 1 ? [.host(hosts[0].id)] : [])
     }
 
     var body: some View {
@@ -24,6 +35,13 @@ struct HostsView: View {
                             HostRow(host: host, link: link, summary: model.sessions[host.id]?.summary) { tapped(host, link) }
                                 .swipeActions {
                                     Button("Remove", role: .destructive) { remove(host) }
+                                }
+                                .contextMenu {
+                                    Button("Rename…", systemImage: "pencil") {
+                                        newName = host.name
+                                        renaming = host
+                                    }
+                                    Button("Remove", systemImage: "trash", role: .destructive) { remove(host) }
                                 }
                         }
                     }
@@ -38,8 +56,28 @@ struct HostsView: View {
                 }
             }
             .navigationTitle("Hosts")
+            .toolbarTitleDisplayMode(.inlineLarge)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Settings", systemImage: "gearshape") { settings = true }
+                        .accessibilityIdentifier("hosts-settings")
+                }
+            }
             .sheet(isPresented: $adding) {
-                AddHostView(model: model) { adding = false }
+                AddHostView(model: model, rename: rename) { adding = false }
+            }
+            .alert("Rename \(renaming?.name ?? "")", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } }),
+                   presenting: renaming) { host in
+                TextField("Name", text: $newName)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                Button("Rename") { rename(host, to: newName) }
+                Button("Cancel", role: .cancel) {}
+            } message: { _ in
+                Text("An empty name restores the automatic one.")
+            }
+            .sheet(isPresented: $settings) {
+                SettingsView { settings = false }
             }
             .navigationDestination(for: Route.self) { destination($0) }
             .onChange(of: path) { _, path in
@@ -54,12 +92,20 @@ struct HostsView: View {
                 model.opening = nil
                 guard model.store.hosts.contains(where: { $0.id == id }) else { return }
                 adding = false
+                settings = false
+                if case .host(let shown)? = path.first, shown != id { model.sessions[shown]?.notice = nil }
                 // the alert's pane follows within a moment, and a host push still animating then takes it back when it ends
                 var instant = Transaction()
                 instant.disablesAnimations = true
                 withTransaction(instant) { path = [.host(id)] }
             }
         }
+        .preferredColorScheme(scheme)
+    }
+
+    private var scheme: ColorScheme? {
+        if case .pane(_, let pane) = path.last, let dark = pane.screen.hostDark { return dark ? .dark : .light }
+        return look.scheme
     }
 
     @ViewBuilder
@@ -106,6 +152,15 @@ struct HostsView: View {
             link.retry()
         case .idle, .connecting, .connected, .reconnecting:
             path.append(.host(host.id))
+        }
+    }
+
+    private func rename(_ host: Host, to name: String) {
+        do {
+            try model.store.rename(host.id, to: name)
+            failure = nil
+        } catch {
+            failure = "Could not rename \(host.name): \(error.localizedDescription)"
         }
     }
 
@@ -159,20 +214,27 @@ struct HostRow: View {
         case .connecting, .reconnecting, .idle:
             HStack(spacing: 6) {
                 ProgressView().controlSize(.mini)
-                Text(link.state == .connecting ? "connecting…" : "reconnecting…").font(.caption).foregroundStyle(.secondary)
+                Text(link.state == .connecting ? "connecting…" : Self.reconnecting(link.failure)).font(.caption).foregroundStyle(.secondary)
             }
         case .unreachable:
-            Text(Self.unreachable(lastSeen: host.lastSeen)).font(.caption).foregroundStyle(.secondary)
+            Text(Self.unreachable(lastSeen: host.lastSeen, reason: link.failure)).font(.caption).foregroundStyle(.secondary)
         case .stopped(let reason):
             Text(Self.stopped(reason)).font(.caption).foregroundStyle(.orange)
         }
     }
 
-    static func unreachable(lastSeen: Date?, now: Date = Date()) -> String {
-        guard let lastSeen else { return "not reachable" }
-        let formatter = RelativeDateTimeFormatter()
-        formatter.unitsStyle = .short
-        return "not reachable · last seen \(formatter.localizedString(for: lastSeen, relativeTo: now))"
+    static func unreachable(lastSeen: Date?, reason: String?, now: Date = Date()) -> String {
+        var parts = ["not reachable"] + [reason].compactMap { $0 }
+        if let lastSeen {
+            let formatter = RelativeDateTimeFormatter()
+            formatter.unitsStyle = .short
+            parts.append("last seen \(formatter.localizedString(for: lastSeen, relativeTo: now))")
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    static func reconnecting(_ reason: String?) -> String {
+        (["reconnecting…"] + [reason].compactMap { $0 }).joined(separator: " · ")
     }
 
     static func stopped(_ reason: LinkError) -> String {

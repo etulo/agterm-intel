@@ -1,5 +1,128 @@
 # Changelog
 
+## v0.49.1 - 2026-12-25
+
+### Improved
+
+- **iPhone app: dictate into the terminal.** The keyboard's microphone works in a pane. The words show on a line above the key row while you speak and go to the program when you stop or press a key, and dictation never presses Return. Holding the space bar and sliding moves the cursor left and right. Pinyin and similar input show the letters there while you compose #1428 @umputun
+- **iPhone app: select text by word.** Touch and hold selects the word or link under your finger, dragging adds whole words, and a handle at either end moves it by characters. A selection fits on one screen, and the terminal does not scroll or zoom until you copy or clear it #1424 @umputun
+- iPhone app: a paired host can be renamed on the phone, with Rename… on the host list or right after pairing #1423 @umputun
+- iPhone app: a dialog says why a session did not open, and pairing stopped by another ssh key says what to check #1423 @umputun
+- iPhone app: the terminal keeps a small margin on both sides, so the first and last letters are easier to read #1420 @umputun
+- iPhone app: the Mac's sidebar panels are hidden until you turn on Settings ▸ Session list ▸ Sidebar panels #1425 @umputun
+- on the Mac, drag the line above a sidebar panel to change its height, or run `agtermctl sidebar panel height N`. The panel can take more than 40% of the sidebar, and the session list keeps at least 160 points #1421 @enavermate
+- shortcuts from `keymap.conf` take priority in a focused terminal, even when macOS App Shortcuts gives the action another key. A focused page gets most menu shortcuts first, custom commands and leaders pause while you edit a text field, and a held direct function-key shortcut or secondary shortcut fires once #1410 @quetz
+- `agtermctl insert --submit` presses Return in a page's field after the text, for pages that send on Return. Exit 3 means the text is in the field but Return was not pressed, so do not insert it again #1426 @umputun
+
+### Bug Fixes
+
+- iPhone app: opening a session, switching split panes or opening the keyboard could scroll the whole conversation past. The phone hides that for up to two seconds and then shows the live screen #1422 @umputun
+- iPhone app: "Loading sessions…" sat in the top left corner instead of the middle of the screen, and New Session said "Loading workspaces…" forever when the Mac refused every window #1429 @umputun
+- pressing a sidebar panel's header through accessibility did not fold or unfold it @umputun
+- the pink sidebar tint was hard to tell from the red one #1417 @bot-rogerthat
+
+## v0.49.0 - 2026-12-25
+
+### New Features
+
+- **Native text, log, diff and markdown pages.** These pages opened over a session on the Mac are now native views instead of web pages, so long files open much faster: 0.1 s instead of 3 s for a 4 MB text file in one test. They follow the terminal's text size and `copy-on-select`. Markdown gets Find, a heading list and folding `<details>` sections, and `agtermctl session overlay search` and `files --go` work there too. An animated picture in markdown shows only its first frame, and Perl, R, VB.NET and WebAssembly files lose their syntax colors #1313 #1382 @umputun
+- **CSV and TSV in columns.** A CSV or TSV file opens with its columns lined up and the first row kept in view. The Columns button, `e` or `agtermctl session overlay expand` switches to the file as written. Update both ends to have files open in columns on another Mac or the iPhone #1339 @umputun
+- **Sidebar projections.** `agtermctl sidebar projection set NAME SESSION...` stores a named list of sessions, `show NAME` narrows the sidebar tree to it, and `agtermctl sidebar mode tree` goes back. Navigation and Ctrl-Tab stay inside the shown list, and a window keeps its lists until it closes. `tree` reports when each session's status last changed as `statusSince`. The new `recent-projection` cookbook recipe keeps a list of the sessions that are busy or were in the last 30 minutes #1308 @umputun
+- Navigate ▸ Previous Visible Session and Next Visible Session skip sessions in folded workspaces and companions under folded parents. They are `previous_visible_session` and `next_visible_session` in `keymap.conf`, with no default shortcut, and `agtermctl session go --to prev-visible` or `next-visible` #1389 @quetz
+- **iPhone app: sidebar panels.** A panel docked in a Mac window's sidebar shows under the phone's session list, folded at first, with a tab per window when several have one. Its buttons run on the Mac, and one acting on an existing session or workspace must name it. A `--js` panel runs its scripts on the phone too while unfolded. The Mac needs this release #1372 @skar404 #1395 @umputun
+- **iPhone app: swipe between split panes.** A sideways swipe switches to the pane beside it, over a page too. A pane or page wider than the screen scrolls to its edge first. Settings ▸ Terminal ▸ Hide split switch gives the Left / Right row to the terminal #1324 @umputun #1329 #1340 @vlondon
+- **iPhone app: inline images.** An image sent to the terminal while the pane is open on the phone, such as Claude Code's, is drawn instead of a box of question marks. One sent earlier stays blank #1328 @vlondon #1331 @umputun
+- **iPhone app: open or copy a link.** Select text within a link in the terminal for Open Link and Copy Link. Open Link shows the whole address first, and a `localhost` link opens as a page through the ssh connection #1327 @vlondon #1347 @umputun
+- ⌘R reloads the page in front, also as View ▸ Reload Page and the keymap action `reload_page`. A keymap that already binds `cmd+r` keeps it #1306 @umputun
+- `agtermctl session overlay open --url` takes `--esc close` or `--esc hide`, so Esc closes or hides the page unless the site cancels the keystroke. Hiding a session-wide page also hides the session's other overlays. For a remote session update both ends. The iPhone ignores the option #1312 @umputun
+- `agtermctl session overlay open --url` takes `--file-drops`, so a web app on `localhost` opened with `--js --chromeless` gets files dropped on it. It can read everything dropped, so use it only with a server you trust. For a remote session update both ends. The iPhone refuses drops #1342 @umputun
+- `agtermctl insert` types text into the focused field of an HTML page or a question dialog, for dictation and paste tools #1302 @umputun
+
+### Improved
+
+- **A folded workspace or companion group folds again when you leave it.** Moving to a session inside one opened it on screen, and it stayed open. To keep it open, close it and open it again by hand #1411 @umputun
+- holding a shortcut for the previous or next session, workspace or window, or for the font size, responds with much less lag and stops sooner when you let go #1343 @quetz
+- an agy session waiting for a command or edit approval shows as blocked. Run Help ▸ Install Agent Status Hooks again, or `agterm-server install-hooks` on a server, then restart agy #1321 @umputun
+- an empty workspace has no disclosure triangle, on the Mac and the iPhone #1407 @bot-rogerthat
+- HUDs are drawn natively, so a new remote session's progress panel no longer shows shell startup text or shifts between messages. A HUD link cut by the panel's edge is no longer clickable #1297 @quetz #1307 @umputun
+- `agtermctl tree` used about half as much CPU on the main thread in a test with 56 sessions #1368 @umputun
+- iPhone app: Compose keeps an unsent draft per pane until the app ends, and opens while the phone is reconnecting, with Send off until the pane is back #1332 @umputun
+- iPhone app: a session's long-press menu has Flag and Unflag, and Open at Current Size or Open at Phone Size to override Keep current size once #1326 @vlondon #1301 @umputun
+- iPhone app: the session list shows the line set with `agtermctl session info`. The host needs this release #1378 @umputun
+- iPhone app: with one paired host the app starts on its session list, and an unreachable host has Try again there #1336 @vlondon
+- iPhone app: a host or session list that cannot be reached says why, such as connection refused or timed out #1304 @umputun
+- iPhone app: a swipe right on an open page goes back in the page first. With no history left it returns to the session list, from the left edge only before iOS 26. In a split, a swipe from the middle of the right or bottom pane switches panes instead #1399 @umputun
+- iPhone app: with Keep current size on, a one-finger sideways drag pans a pane wider than the screen #1303 @umputun
+- iPhone app: Settings ▸ Session list ▸ Only flagged in NEEDS YOU lets the Flagged filter narrow that section too #1391 @umputun
+- `annotate-document` cookbook recipe: reviews run in the background and can resume after a Claude Code restart, and the recipe works with `codex --no-daemon`. Questions can be answered from the keyboard, and notes show markdown and local pictures #1354 #1355 @paskal #1361 #1367 #1373 #1384 #1385 #1388 #1390 #1402 @umputun
+
+### Bug Fixes
+
+- **Restore pins did not run on reopen.** When reopening a closed session or window starts a new shell in Re-run commands or Live sessions mode, it now runs the pane's `session restore` pin. Reopening during the undo period brings back the running shell. Changing a restored pane's pin before its shell starts, as in a hidden split, gives it a plain shell this time #1348 @bot-rogerthat #1397 @misette-boob #1381 #1403 @umputun
+- **Captured commands were lost** when agterm quit after a launch whose window never opened #1352 @s1ovac #1356 @umputun
+- **Closing or restarting a Live pane could freeze agterm** while an unrelated program was stuck starting #1370 @umputun
+- **Dragging a window by its header often did nothing on macOS 27.** macOS can refuse the drag without saying so, and agterm now moves the window itself. Such a drag has no edge tiling and cannot cross Spaces #1335 @umputun
+- wrapped lines came back broken when a terminal attached to a running session, so they did not reflow and a long URL was cut. Sessions already running need a restart #1334 @umputun
+- a Live session whose zmx daemon was paused could become impossible to reattach while its program still ran #1371 @umputun
+- retrying a remote window's connection could ask a Touch ID SSH agent such as Secretive for several logins at once, which it refused #1298 @ksverdlov #1299 @umputun
+- another Mac's closed Live session could not be reopened when it had a hidden split. The split now starts without being shown, so its pinned or original command can run. Update both Macs #1364 @umputun
+- another Mac's closed session could not be reopened after that Mac had reopened and closed it again #1366 @umputun
+- a page of a session shown on another Mac could close on both when that Mac closed the session or its window. The fix is needed on the Mac viewing it #1409 @umputun
+- a Codex session showed as active when a subagent worked on after the main turn ended or an open prompt was scrolled out of view, and as blocked over a question inside a code block. Run Help ▸ Install Agent Status Hooks again, or `agterm-server install-hooks` on a server, then approve the hooks with `/hooks` in Codex #1350 @0xblaryx #1320 #1363 @umputun
+- typing, pastes and pasted files could reach a page from another host before it was visible #1365 #1369 @umputun
+- a file, link or text dropped on a dialog, picker or palette could reach the pane or page behind it #1342 @umputun
+- ⌃P and Ctrl-Tab acted on the terminal window behind the quick terminal or Settings, and the Ctrl-Tab switcher stayed open when agterm lost focus #1414 @umputun
+- a leader sequence ending in ⌘Z could reopen a closed session instead of running, and a focused page now keeps every single-chord `undo_close` shortcut for its own undo #1387 @quetz
+- repeats and the release of Ctrl-1, Ctrl-2 and Ctrl-Tab reached the pane they switched to #1393 @umputun
+- a palette lost the keyboard when a page, the scratch terminal or a split changed behind it #1306 @umputun
+- when a parent with companions lost its last shell, a new split could run the old split's command, and later questions could be refused #1362 @umputun
+- a web page opened over a dark theme flashed white with macOS in light mode #1311 @umputun
+- a session's icon and name could stay off center after its info line was cleared #1351 @0xblaryx #1353 @umputun
+- the "+" on a workspace could stay lit or vanish under a still mouse when the sidebar moved #1413 @umputun
+- Settings ▸ Phones: Add Phone says when no ssh server answers, fits long addresses and offers the Tailscale name also when agterm starts from the Dock. If the Phones tab showed a warning, it checks again when you return to agterm #1316 @vlondon #1325 @bot-rogerthat #1404 @umputun
+- iPhone app: an alert tapped while the phone could not read its key yet was lost #1337 @umputun
+- iPhone app: a long host name pushed the session status off the screen #1346 @umputun
+
+## v0.48.0 - 2026-12-19
+
+### New Features
+
+- **Snooze sessions.** A session or companion can be put away for 1 hour to 1 week from its sidebar menu, File ▸ Snooze or `agtermctl session snooze --for 4h`, while it keeps running. It leaves the sidebar, navigation and attention lists, and its alerts are muted, not replayed when it returns. Wake modes show it while it is blocked or end the snooze when it blocks. Navigate ▸ Go to Snoozed… lists snoozed sessions, and `agtermctl session unsnooze` ends one. A snooze set on a remote or attached session applies to that window on this Mac only, so the host still alerts #1274 @umputun
+- **HTML panel in the sidebar.** `agtermctl sidebar panel open --html FILE` docks a page at the bottom of a window's sidebar, or of every open window with `--all-windows`, with fold, Reload and Close in its header. The page takes clicks but never the keyboard, comes back with its window, and its buttons can run agterm commands, so use a file you trust. `tree` reports it as `sidebarPanel` #1261 @umputun
+- **iPhone app: manage sessions.** A session's long-press menu offers Rename, Duplicate Session, New Companion, Close Session and Snooze, the + in the session list starts a session in a picked or new workspace, and a pane from a Mac has a Custom Commands button that runs the command in the pane the phone shows. Close Session names the companions that close with it and asks again if that list changes. Close Session and Snooze need this release on the host, and Custom Commands in a split session needs it on the Mac #1272 #1274 @umputun
+- **iPhone app: Keep current size.** With Settings ▸ Terminal ▸ Keep current size on, the phone shows a pane at the host's size instead of resizing it. The pane opens zoomed out to fit, pinch zooms, pans with two fingers and follows the cursor while typing #1278 @umputun
+- **iPhone app: Settings screen.** A gear on the host list opens Keep screen awake, a text size stepper, Appearance (System, Light, Dark) and About #1268 #1269 @umputun
+- a completed status left uncleared comes back after reopening a window, relaunching in Live sessions mode or restarting agterm-server, when the pane's shell kept running. `agtermctl session wait --until completed` sees it #1264 @bot-rogerthat #1290 @umputun
+- `agtermctl session overlay page` prints the HTML of the page an HTML or URL overlay shows, its rendered text with `--text`, and its address and title too with `--json`, on the Mac that renders it, so a script can read a site the user signed in to in a `--persistent` page #1285 @umputun
+- `agtermctl pick` items take a `search` string that the picker matches but never shows. The new `session-finder` cookbook recipe uses it to find a session by its panes' recent output #1287 @umputun
+- `agtermctl session select --no-reveal` selects a session without unfolding its workspace or parent and without scrolling the sidebar #1276 @FoxyBOA #1279 @umputun
+
+### Improved
+
+- iPhone app: **Send in Compose pastes the text and then presses Return.** Settings ▸ Compose ▸ Send presses Return off brings back Insert. Compose is a panel in the terminal's colors that starts at the top of the pane, so the prompt stays in view, a drag on its grip moves it down to the keyboard and it keeps the last place, and the compose key sits in the key row above the keyboard #1260 #1291 #1295 @umputun
+- iPhone app: history scrolling follows the finger instead of jumping a row at a time, a flick glides smoothly at up to 120 Hz, and Settings ▸ Terminal ▸ Smooth scrolling off keeps whole-row scrolling #1275 #1277 #1278 @umputun
+- iPhone app: the session list has a Flagged filter, and the filter choice is remembered #1267 @umputun
+- iPhone app: NEEDS YOU shows where each session sits, as window · workspace · parent › session, with only the parts that apply #1273 @umputun
+- an Android client sending `android` as its device is treated as a phone, not a Mac: a pane it leads reads "In use from Android", and a refused command names another device instead of another Mac #1281 @airobot
+- the hover help for close, undo and attention navigation names the chords set in `keymap.conf` #1262 @umputun
+- `multi-agent-git-info` cookbook recipe: Copilot CLI support, and `AGTERM_GIT_INFO_ICONS=1` for branch icons #1258 @MrZoidberg
+- `annotate-document` cookbook recipe: a wide table scrolls in its own box, so the page keeps its width on a phone #1282 @paskal
+
+### Bug Fixes
+
+- **agterm-server leaked memory on every `tree`.** Each call kept about 1 MB on the reported host, so a client polling it took a server to 33 GiB before the system killed it #1294 @dddpaul
+- **A declined SSH agent prompt came back every few minutes.** After a confirming agent such as Secretive refused a login, an attached session or a remote window kept retrying and asking again. It now pauses until Retry Connection, `agtermctl session reconnect` or `agtermctl window remote reconnect` #1253 @ksverdlov #1257 @umputun
+- in Live sessions mode a pane's `session restore` pin did not run when its shell was gone at launch, as after a Mac restart #1254 @bot-rogerthat
+- `agtermctl session restart` sent right after `session new` could report success and leave a bare login shell #1286 @umputun
+- a new or reopened session taking the selection left the previous session's auto-reset completion shown and in attention navigation #1265 @umputun
+- the undo-close chord did nothing after closing a session in a remote window or one attached from another Mac #1262 @umputun
+- a large message to another Mac, such as a long answer to a question, was lost and the connection restarted #1262 @umputun
+- a page clearing session flags cleared them in the frontmost window instead of its own #1261 @umputun
+- choosing an item in a picker could dismiss the next picker before it was seen #1287 @umputun
+- iPhone app: a held Backspace deleted one character instead of repeating #1292 @umputun
+- iPhone app: the block cursor was drawn as an outline, which made the pane look inactive #1288 @umputun
+- iPhone app: text a program colored for a dark background was hard to read in the phone's own light look #1266 @umputun
+
 ## v0.47.2 - 2026-12-16
 
 ### Improved

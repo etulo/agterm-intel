@@ -79,10 +79,8 @@ final class WindowLibraryTests {
         #expect(library.isOpen(extra.id))
     }
 
-    @Test func bootstrapLoadArmsRestoreOverridesButAMidProcessReloadDoesNot() throws {
-        // closeWindow drops the store, so reopening the window calls loadStore -> a full restore(from:)
-        // mid-process. Arming there would execute every sticky override with no app restart, so only the
-        // bootstrap load (reopen/recovery) passes launchRestore.
+    // #1397: a window reopened mid-run started its sessions' creation commands in place of their pins
+    @Test func aWindowReopenedMidRunArmsItsPinsAsALaunchDoes() throws {
         let id = UUID()
         let sessionID = UUID()
         let session = SessionSnapshot(id: sessionID, customName: nil, cwd: "/a",
@@ -96,8 +94,7 @@ final class WindowLibraryTests {
 
         library.closeWindow(id)
         let reloaded = try #require(library.loadStore(for: id)?.session(withID: sessionID))
-        #expect(reloaded.pendingRestoreCommand == nil)
-        // the persisted override survives the reload, so `tree` still reports it and the next launch fires.
+        #expect(reloaded.pendingRestoreCommand == "claude --resume abc")
         #expect(reloaded.restoreCommand == "claude --resume abc")
     }
 
@@ -218,7 +215,7 @@ final class WindowLibraryTests {
 
         let library = WindowLibrary(directory: directory)
         let reloaded = try #require(library.loadStore(for: id)?.session(withID: sessionID))
-        #expect(reloaded.foregroundCommand == nil)
+        #expect(reloaded.pendingForegroundCommand == nil)
 
         let persisted = PersistenceStore(directory: directory.appendingPathComponent("windows"),
                                          fileName: "\(id.uuidString).json").load()
@@ -506,12 +503,6 @@ final class WindowLibraryTests {
         #expect(hub.subscriberCount(session: session.id) == 0)
     }
 
-    private func addSession(to store: AppStore, status: AgentStatus) throws -> Session {
-        let session = try #require(store.addSession(toWorkspace: store.workspaces[0].id, cwd: "/tmp"))
-        store.setAgentIndicator(AgentIndicator(status: status), forSession: session.id)
-        return session
-    }
-
     // MARK: - Root container
 
     @Test func anUndecodableWindowFileSurvivesTheLoadByteForByte() throws {
@@ -529,11 +520,33 @@ final class WindowLibraryTests {
 
     @Test func everyStoreAsksTheLibrarysDaemonProbe() throws {
         let pane = UUID()
-        let library = WindowLibrary(directory: directory, paneFinalizer: nil, daemonProbe: { $0 == pane ? .running(leader: 42) : .absent })
+        let library = WindowLibrary(directory: directory, paneFinalizer: nil, daemonProbe: { $0 == pane ? .running(42) : .absent })
         let work = library.newWindow(name: "work")
 
-        #expect(library.store(for: work.id)?.daemonProbe?(pane) == .running(leader: 42))
+        #expect(library.store(for: work.id)?.daemonProbe?(pane) == .running(42))
         #expect(WindowLibrary(directory: directory, paneFinalizer: nil).store(for: work.id)?.daemonProbe == nil)
+    }
+
+    @Test func aLaunchKeepsASavedCompletionOnlyWhereItsDaemonStillRuns() throws {
+        let first = WindowLibrary(directory: directory, paneFinalizer: nil, daemonProbe: { _ in .running(42) })
+        let store = try #require(first.activeStore)
+        func completed() throws -> Session {
+            let session = try #require(store.addSession(toWorkspace: store.workspaces[0].id, cwd: "/tmp"))
+            session.surface = SpySurface(backedByZmx: true)
+            store.setAgentIndicator(AgentIndicator(status: .completed), forSession: session.id)
+            return session
+        }
+        let kept = try completed()
+        let lost = try completed()
+        func relaunch(_ probe: ((UUID) -> DaemonProbe)?) -> [AgentStatus?] {
+            let library = WindowLibrary(directory: directory, paneFinalizer: nil, daemonProbe: probe)
+            library.settleRestoredCompletions()
+            return [kept, lost].map { library.activeStore?.session(withID: $0.id)?.agentIndicator.status }
+        }
+
+        #expect(relaunch { $0 == kept.paneIdentity ? .running(42) : .absent } == [.completed, .idle])
+        #expect(relaunch { _ in .running(42) } == [.completed, .idle])
+        #expect(relaunch(nil) == [.idle, .idle])
     }
 
 }

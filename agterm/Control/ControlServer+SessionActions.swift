@@ -1,5 +1,8 @@
 import Foundation
 import agtermCore
+import os
+
+private let snoozeLogger = Logger(subsystem: "com.umputun.agterm", category: "ControlServer")
 
 /// `ControlServer`'s target-bearing action arms; the app-global ones (tree, sidebar, keymap/config reload,
 /// theme, quick terminal) are in `ControlServer+AppCommands.swift`, split for the swiftlint size limit.
@@ -71,9 +74,9 @@ extension ControlServer: ControlActions {
                 }
             }
             // both overlay kinds run in the per-session eager deck whatever is active, so opening never
-            // needs an implicit select — this is `--follow`, a no-op when the target is already active.
+            // needs an implicit select — this is `--follow`.
             if options.follow {
-                store.selectSession(id, recordsHistory: false)
+                store.followSession(id)
             }
             return ControlResponse(ok: true, result: ControlResult(id: id.uuidString))
         }
@@ -87,8 +90,9 @@ extension ControlServer: ControlActions {
         if let refusal = textLogRefusal(in: store, sessionID: id, options: options)
             ?? acceptFilesRefusal(in: store, sessionID: id, options: options) { return refusal }
         let overlay = HtmlOverlay(source: page, navigation: options.navigation, javascript: options.javascript,
-                                  acceptFiles: options.acceptFiles, chromeless: options.chromeless, persistent: options.persistent, browse: options.browse,
-                                  clicked: options.clicked, textLog: options.textLog, markdownLinks: options.markdownLinks,
+                                  acceptFiles: options.acceptFiles, fileDrops: options.fileDrops, chromeless: options.chromeless,
+                                  persistent: options.persistent, browse: options.browse,
+                                  esc: options.esc, clicked: options.clicked, textLog: options.textLog, markdownLinks: options.markdownLinks,
                                   imagePixels: options.imagePixels)
         switch store.openRemotePage(id, overlay: overlay, options: options) {
         case .opened:
@@ -117,7 +121,7 @@ extension ControlServer: ControlActions {
         if options.persistent {
             _ = HtmlOverlayRegistry.shared.page(for: overlay, store: store, backgroundColor: options.backgroundColor)
         }
-        if options.follow { store.selectSession(id, recordsHistory: false) }
+        if options.follow { store.followSession(id) }
         return ControlResponse(ok: true, result: ControlResult(id: id.uuidString, pageID: overlay.id.uuidString))
     }
 
@@ -182,7 +186,7 @@ extension ControlServer: ControlActions {
     }
 
     /// Closes a HUD too, as a courtesy: the slot is shared, so `closeOverlay` tears either occupant down and
-    /// discards the HUD state and its body file with it.
+    /// discards the HUD state with it.
     func closeSessionOverlay(_ target: String?, window: String?, pane: OverlayPane?) -> ControlResponse {
         resolver.resolveSession(target, window: window) { store, id in
             // a remote job first: an origin HUD opened during its run shares the slot and must not absorb the close
@@ -194,10 +198,7 @@ extension ControlServer: ControlActions {
         }
     }
 
-    /// A HUD resizes through the same slot and field as any floating panel, but never to FULL, which would
-    /// make the message cover the session it is about. The percent sets its WIDTH; `refreshHud` then
-    /// measures the height that width needs and rewrites the body, since the helper centers on the grid in
-    /// that file's header. A refused rewrite puts the size back rather than leave the two disagreeing.
+    /// Width changes can reflow a HUD, so measure its height again before publishing.
     func resizeSessionOverlay(_ target: String?, window: String?, sizePercent: Int?) -> ControlResponse {
         resolver.resolveSession(target, window: window) { store, id in
             if let resized = store.resizeRemoteOverlay(id, sizePercent: sizePercent) {
@@ -209,17 +210,10 @@ extension ControlServer: ControlActions {
             if sizePercent == nil, hud {
                 return ControlResponse(ok: false, error: OverlayHudError.fullResize)
             }
-            let previousSize = session?.hudPanelSize
-            let previousForcedWidth = session?.hudResizedWidthPercent
             guard store.resizeOverlay(id, sizePercent: sizePercent) else {
                 return ControlResponse(ok: false, error: "no overlay")
             }
-            if hud, let session, !self.refreshHud(session) {
-                if let previousSize {
-                    store.setHudSize(id, size: previousSize, forcedWidthPercent: previousForcedWidth)
-                }
-                return ControlResponse(ok: false, error: OverlayHudError.writeFailed)
-            }
+            if hud, let session { self.refreshHud(session) }
             if hud { store.publishHudResize(forSession: id, now: self.hudClock()) }
             return ControlResponse(ok: true, result: ControlResult(id: id.uuidString))
         }
@@ -313,8 +307,12 @@ extension ControlServer: ControlActions {
     }
 
     func selectSession(_ target: String?, window: String?) -> ControlResponse {
+        selectSession(target, window: window, reveal: true)
+    }
+
+    func selectSession(_ target: String?, window: String?, reveal: Bool) -> ControlResponse {
         resolver.resolveSession(target, window: window) { store, id in
-            store.selectSession(id, recordsHistory: false)
+            store.openSession(id, recordsHistory: false, reveals: reveal)
             return ControlResponse(ok: true, result: ControlResult(id: id.uuidString))
         }
     }
@@ -437,7 +435,7 @@ extension ControlServer: ControlActions {
                 store.replaceScratch(id, emitVisibility: !respawningVisible)
                 session.scratchCommand = command
             }
-            if want, follow, store.selectedSessionID != id { store.selectSession(id, recordsHistory: false) }
+            if want, follow, store.selectedSessionID != id { store.followSession(id) }
             if want != session.scratchActive {
                 store.toggleScratch(id, emitVisibility: !respawningVisible)
             }
@@ -506,7 +504,7 @@ extension ControlServer: ControlActions {
     /// TRANSITION into `blocked` plays the Settings "Blocked sound" (`blockedStatusSoundName`). Either sound
     /// goes to an attached presenter instead when the status pane follows it (`presentStatusSoundRemotely`).
     /// `update.color` (`#rrggbb` glyph tint) and `update.shape` (silhouette) are dispatcher-validated and
-    /// ride the EPHEMERAL indicator, lasting only until the next `session.status` without them.
+    /// ride the indicator, lasting until the next `session.status` without them.
     /// `update.pane` (`StatusPane`, dispatcher-validated, nil = `left`/main) records the pane that set the
     /// status, driving the pane-scoped keystroke-clear and pane-aware reveal. Renders on every non-idle one.
     /// `AppStore.applyControlStatus` decides what the row shows from every pane's report; a write the row does not
@@ -549,6 +547,11 @@ extension ControlServer: ControlActions {
            store.presentStatusSoundRemotely(PresentationSound(name: explicit), in: session, pane: resolvedPane) {
             return ControlResponse(ok: true, result: ControlResult(id: id.uuidString))
         }
+        // a snooze here holds only this Mac's sound; a presenting viewer applies its own snooze
+        if store.snoozeHoldsDelivery(session) {
+            snoozeLogger.notice("status: session \(id, privacy: .public) is snoozed; no sound")
+            return ControlResponse(ok: true, result: ControlResult(id: id.uuidString))
+        }
         if let name = update.sound, let prepared {
             statusSoundPlayer.play(name, using: prepared)
         } else if let name = update.status.effectiveSound(perCall: nil,
@@ -560,9 +563,9 @@ extension ControlServer: ControlActions {
     }
 
     /// Pin (or unpin) the target pane's restore-command override — the per-pane shell line that wins over
-    /// the captured foreground on the NEXT launch. Only the PERSISTED field is touched, so nothing runs in
-    /// the current session. `update.pin` is tri-state (`pin(cmd)` → the line, `pinNone` → `""` = a plain
-    /// shell, `unpin` → nil = back to auto-capture), saved immediately so a hook's write survives a
+    /// the captured foreground on the NEXT launch or reopen. Nothing runs in the current session;
+    /// a pin still armed for a pane with no surface yet is cancelled. `update.pin` is tri-state (`pin(cmd)` →
+    /// the line, `pinNone` → `""` = a plain shell, `unpin` → nil = back to auto-capture), saved immediately so a hook's write survives a
     /// force-quit. That save is the ONE store write whose failure is reported rather than swallowed —
     /// acking a `clear` that never reached disk would leave the old command firing on every launch — so the
     /// arm answers `ok: false`, the rolled-back value still in effect.
@@ -571,7 +574,7 @@ extension ControlServer: ControlActions {
     /// baked role `update.pane`, defaulting to main) with ONE divergence: an unresolvable `--pane-id`
     /// WITHOUT an explicit `--pane` is an ERROR here, since a bad fallback would overwrite the MAIN pane's
     /// persisted command when a hook meant the split (a status only puts a glyph on the wrong row).
-    /// `.scratch` and a `.right` without a split are rejected too. `set` and `none` outside rerun mode still
+    /// `.scratch` and a `.right` without a split are rejected too. `set` and `none` in fresh-shell mode still
     /// save policy and return a note naming the active mode; either clear form remains mode-independent.
     func setSessionRestore(_ target: String?, window: String?,
                            update: ControlSessionRestoreUpdate) -> ControlResponse {
@@ -601,8 +604,8 @@ extension ControlServer: ControlActions {
                                        error: "failed to save the restore override, the previous value is still in effect")
             }
             var result = ControlResult(id: id.uuidString, pane: pane.rawValue)
-            if update.pin != .unpin, self.launchRestoreMode != .rerun {
-                result.text = "saved for rerun mode; active restore mode is \(self.launchRestoreMode.rawValue)"
+            if update.pin != .unpin, self.launchRestoreMode == .none {
+                result.text = "saved for rerun and live modes; active restore mode is none"
             }
             return ControlResponse(ok: true, result: result)
         }
@@ -816,7 +819,9 @@ extension ControlServer: ControlActions {
                 return ControlResponse(ok: false, error: "session's window is not open")
             }
             var result = ControlResult(id: id.uuidString)
-            if !NotificationManager.shared.bannersEnabled {
+            if store.snoozeHoldsDelivery(session) {
+                result.text = ControlNotify.snoozedNote
+            } else if !NotificationManager.shared.bannersEnabled {
                 result.text = ControlNotify.bannersOffNote
             }
             return ControlResponse(ok: true, result: result)

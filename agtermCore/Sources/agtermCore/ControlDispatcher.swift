@@ -30,13 +30,17 @@ public struct ControlDispatcher {
             return await dispatchSessionCommand(request)
         case .sessionTint, .workspaceTint:
             return dispatchTint(request)
+        case .sessionSnooze:
+            return dispatchSessionSnooze(request)
+        case .sessionUnsnooze:
+            return actions.unsnoozeSession(request.target, window: request.args?.window)
         case .sessionRestart:
             return await dispatchSessionRestart(request)
         case .sessionSplit, .sessionSplitClose, .sessionSwap, .sessionLead, .sessionScratch, .sessionFocus,
                 .sessionResize, .surfaceZoom, .surfaceCursor, .sessionType,
                 .sessionCopy, .sessionPaste, .sessionPasteText, .sessionSelectAll, .sessionSearch, .sessionOverlayOpen,
                 .sessionOverlayClose, .sessionOverlayResize, .sessionOverlayReload, .sessionOverlayNavigate,
-                .sessionOverlayResult, .sessionOverlaySubmit, .sessionOverlayCopy, .sessionOverlayText,
+                .sessionOverlayResult, .sessionOverlaySubmit, .sessionOverlayCopy, .sessionOverlayText, .sessionOverlayPage,
                 .sessionOverlayHide, .sessionOverlayShow, .sessionOverlayToggle, .sessionOverlayFollow,
                 .sessionOverlaySearch, .sessionOverlayChanges, .sessionOverlayFiles, .sessionOverlayWrap, .sessionOverlayExpand,
                 .sessionBackground,
@@ -56,15 +60,23 @@ public struct ControlDispatcher {
                 .workspaceMove, .workspaceFocus, .workspaceFilter, .workspaceCollapse, .workspaceExpand,
                 .workspaceFlag:
             return dispatchWorkspaceCommand(request)
-        case .quick, .fontInc, .fontDec, .fontReset, .keymapReload, .keymapList, .keymapRun,
+        case .quick, .fontInc, .fontDec, .fontReset, .keymapReload, .keymapList, .keymapRun, .keymapRunPane,
                 .configReload, .notify, .themeSet, .themeList, .sidebar, .sidebarMode, .sidebarFlaggedLayout,
                 .sidebarDensity, .sidebarWorkspaceWeight, .sidebarExpand, .sidebarCollapse, .sidebarWidth, .restoreClear,
                 .restoreCapture, .version:
             return dispatchAppCommand(request)
         case .restoreMode, .zmxList, .zmxPrune, .zmxKill, .zmxKillPane, .zmxReset, .zmxTree, .zmxAttach, .zmxAttachGroup, .zmxPresent, .zmxScreen:
             return await dispatchZmxCommand(request)
-        case .sessionDetach, .sessionReattach, .workspaceDetach, .workspaceReattach, .windowRemoteDismiss:
+        case .sidebarPanelOpen, .sidebarPanelClose, .sidebarPanelReload, .sidebarPanelCollapse, .sidebarPanelExpand, .sidebarPanelHeight,
+                .sidebarPanelAttach:
+            return dispatchSidebarPanelCommand(request)
+        case .sidebarProjectionSet, .sidebarProjectionShow, .sidebarProjectionDelete:
+            return dispatchSidebarProjectionCommand(request)
+        case .sessionDetach, .sessionReattach, .workspaceDetach, .workspaceReattach, .windowRemoteDismiss,
+             .windowRemoteReconnect:
             return dispatchDetachCommand(request)
+        case .sessionReconnect:
+            return actions.reconnectSession(request.target, window: request.args?.window)
         case .catalogSubscribe:
             return await actions.catalogSubscribe()
         case .catalogOp:
@@ -105,6 +117,8 @@ public struct ControlDispatcher {
             return dispatchAskCommand(request)
         case .questionAnswer, .questionPresence:
             return dispatchQuestionCommand(request)
+        case .insert, .insertSubmit:
+            return await dispatchInsert(request)
         case .msgSend, .msgRead, .msgAck:
             return dispatchMessageCommand(request)
         case .sessionHudOpen, .sessionHudUpdate, .sessionHudClose:
@@ -236,10 +250,10 @@ public struct ControlDispatcher {
             // described by the target. The GUI half is the sidebar row's "Duplicate".
             return actions.duplicateSession(request.target, window: request.args?.window)
         case .sessionSelect:
-            return actions.selectSession(request.target, window: request.args?.window)
+            return actions.selectSession(request.target, window: request.args?.window, reveal: request.args?.noReveal != true)
         case .sessionGo:
             guard let dir = (request.args?.to).flatMap(SessionNavigation.init(wire:)) else {
-                return ControlResponse(ok: false, error: "session.go requires --to next|prev|first|last|next-attention|prev-attention|back|forward|N")
+                return ControlResponse(ok: false, error: "session.go requires --to next|prev|next-visible|prev-visible|first|last|next-attention|prev-attention|back|forward|N")
             }
             return actions.goSession(window: request.args?.window, direction: dir)
         case .sessionClose:
@@ -352,7 +366,7 @@ public struct ControlDispatcher {
 
     /// Non-nil when `text` carries a NUL: libghostty's key-text field is NUL-terminated and slices at the
     /// first zero, dropping the run's tail while the Return after it still submits the shortened line (#455).
-    private func nulRejection(_ text: String) -> ControlResponse? {
+    func nulRejection(_ text: String) -> ControlResponse? {
         guard text.unicodeScalars.contains(where: { $0.value == 0 }) else { return nil }
         return ControlResponse(ok: false, error: "text must not contain a NUL byte")
     }
@@ -529,6 +543,8 @@ public struct ControlDispatcher {
             return await dispatchSessionOverlayChanges(request)
         case .sessionOverlayFiles:
             return await dispatchSessionOverlayFiles(request)
+        case .sessionOverlayPage:
+            return await dispatchSessionOverlayPage(request)
         case .sessionOverlayFollow:
             return await dispatchSessionOverlayFollow(request)
         case .sessionOverlayWrap:
@@ -562,12 +578,19 @@ public struct ControlDispatcher {
             return actions.reloadKeymap()
         case .keymapList:
             return actions.listKeymap()
-        case .keymapRun:
+        case .keymapRun, .keymapRunPane:
             // matched exactly: trimming here would make a name that differs only by spaces unreachable
             guard let name = request.args?.name, !name.isEmpty else {
-                return ControlResponse(ok: false, error: "keymap.run requires a command name")
+                return ControlResponse(ok: false, error: "\(request.cmd.rawValue) requires a command name")
             }
-            return actions.runCustomCommand(name: name, target: request.target, window: request.args?.window)
+            var paneID: String?
+            if request.cmd == .keymapRunPane {
+                guard let token = request.args?.paneID, !token.isEmpty else {
+                    return ControlResponse(ok: false, error: "keymap.run.pane requires a pane id")
+                }
+                paneID = token
+            }
+            return actions.runCustomCommand(name: name, target: request.target, window: request.args?.window, paneID: paneID)
         case .version:
             return actions.appIdentity()
         case .configReload:
@@ -591,7 +614,7 @@ public struct ControlDispatcher {
             guard let mode = ControlSidebarViewMode.parse(request.args?.mode) else {
                 return ControlResponse(ok: false, error: "invalid sidebar mode: \(request.args?.mode ?? "toggle")")
             }
-            return actions.setSidebarViewMode(mode)
+            return actions.setSidebarViewMode(mode, window: request.args?.window)
         case .sidebarFlaggedLayout:
             guard let mode = ControlFlaggedLayoutMode.parse(request.args?.mode) else {
                 return ControlResponse(ok: false, error: "invalid flagged layout: \(request.args?.mode ?? "toggle")")

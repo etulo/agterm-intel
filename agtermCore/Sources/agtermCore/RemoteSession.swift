@@ -188,16 +188,17 @@ public enum RemoteSession {
     ///
     /// `lead` opts the far zmx client into explicit leadership; an origin whose zmx predates it ignores
     /// the two variables and the pane behaves as it did before.
+    ///
+    /// `awaitsDaemon` waits up to 10 s for the daemon's socket, for a pane the origin announced before starting it: an
+    /// attach that came first would create the daemon with the guard, ending the origin's new pane as well.
     public static func attachCommand(host: String, endpoint: ControlZmxEndpoint, daemon: String,
-                                     lead: ZmxLeadAttachment? = nil,
+                                     lead: ZmxLeadAttachment? = nil, awaitsDaemon: Bool = false,
                                      connectTimeout: Int = 5, controlPath: String? = nil) throws -> [String] {
-        try validate(host: host)
-        guard ZmxSupport.isDaemonName(daemon) || ZmxSupport.isScratchDaemonName(daemon) else { throw InvocationError.invalidSession }
-        guard isPath(endpoint.executable), isPath(endpoint.socketDirectory) else {
-            throw InvocationError.invalidEndpoint
-        }
+        try validate(host: host, endpoint: endpoint, daemon: daemon)
         let guardScript = "printf '%s\\n' 'agterm: remote session is gone'; exit 1"
-        let remote = CommandRestore.shellQuotedLine([
+        let wait = "n=0; until [ -e \"$0\" ]; do [ $n -lt 100 ] || { \(guardScript); }; n=$((n+1)); sleep 0.1; done; exec \"$@\""
+        let waiting = awaitsDaemon ? ["/bin/sh", "-c", wait, endpoint.socketDirectory + "/" + daemon] : []
+        let remote = CommandRestore.shellQuotedLine(waiting + [
             // the four the LOCAL pane sets in `ZmxSupport`, empty being unset to zmx: an inherited
             // `ZMX_SESSION` makes attach SWITCH session instead, never reaching the create-only guard,
             // and an inherited prefix resolves a name agterm never created.
@@ -210,6 +211,17 @@ public enum RemoteSession {
         // why ERROR: control-api.md, Remote sessions
         argv.insert(contentsOf: ["-o", "LogLevel=ERROR"], at: argv.count - 2)
         return argv
+    }
+
+    /// screenCommand reads `daemon`'s screen without attaching; its first line carries the pty's columns and rows.
+    public static func screenCommand(host: String, endpoint: ControlZmxEndpoint, daemon: String,
+                                     connectTimeout: Int = 5, controlPath: String? = nil) throws -> [String] {
+        try validate(host: host, endpoint: endpoint, daemon: daemon)
+        let remote = CommandRestore.shellQuotedLine([
+            "/usr/bin/env", "ZMX_SESSION=", "ZMX_SESSION_PREFIX=", "ZMX_DIR=" + endpoint.socketDirectory,
+            endpoint.executable, "screen", daemon,
+        ])
+        return sshArguments(host: host, connectTimeout: connectTimeout, interactive: false, controlPath: controlPath) + [remote]
     }
 
     /// keepAliveCheck is shell that sets `$ka` to the ServerAlive options when `ssh -G` with `arguments` reports
@@ -228,9 +240,9 @@ public enum RemoteSession {
     /// Ghostty draws its password lock in place of the cursor while echo is off.
     public static func attachPaneCommand(host: String, endpoint: ControlZmxEndpoint, daemon: String,
                                          session: String, pane: ZmxPaneRole,
-                                         lead: ZmxLeadAttachment? = nil, linkNonce: String? = nil,
+                                         lead: ZmxLeadAttachment? = nil, linkNonce: String? = nil, awaitsDaemon: Bool = false,
                                          connectTimeout: Int = 5, controlPath: String? = nil) throws -> String {
-        let argv = try attachCommand(host: host, endpoint: endpoint, daemon: daemon, lead: lead,
+        let argv = try attachCommand(host: host, endpoint: endpoint, daemon: daemon, lead: lead, awaitsDaemon: awaitsDaemon,
                                      connectTimeout: connectTimeout, controlPath: controlPath)
         // $ka is unquoted on purpose: four words or none
         let keepAlive = keepAliveCheck(Array(argv.dropFirst()))
@@ -297,6 +309,12 @@ public enum RemoteSession {
     private static func validate(host: String) throws {
         guard !host.isEmpty else { throw InvocationError.emptyHost }
         guard isHost(host) else { throw InvocationError.invalidHost }
+    }
+
+    private static func validate(host: String, endpoint: ControlZmxEndpoint, daemon: String) throws {
+        try validate(host: host)
+        guard ZmxSupport.isDaemonName(daemon) || ZmxSupport.isScratchDaemonName(daemon) else { throw InvocationError.invalidSession }
+        guard isPath(endpoint.executable), isPath(endpoint.socketDirectory) else { throw InvocationError.invalidEndpoint }
     }
 
     /// isHost reports whether `value` may be handed to ssh as its destination argument.

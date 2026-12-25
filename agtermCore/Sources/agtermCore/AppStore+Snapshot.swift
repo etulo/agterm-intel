@@ -5,14 +5,14 @@ import Foundation
 /// The `Snapshot` <-> model boundary: building one from the live tree and rebuilding the tree from one.
 /// Split out of the main `AppStore` body for the file-size budget, like `AppStore+Restore.swift`.
 ///
-/// `launchRestore` lives here and is the only path that arms anything executable — see `session(from:)`.
+/// `launchRestore` lives here and is the only path that arms a captured command — see `session(from:)`.
 extension AppStore {
 
     /// Builds a `Snapshot` of the current tree; each session captures its live `currentCwd` (or `initialCwd`
     /// if no PWD report arrived). Runs on `@MainActor`; the result is `Sendable`, safe to hand to a writer.
     public func snapshot() -> Snapshot {
         let workspaceSnapshots = workspaces.map { workspace in
-            var saved = workspaceSnapshot(workspace)
+            var saved = workspaceSnapshot(workspace, includeCompletion: true)
             #if !os(iOS)
             saved.attached = attachedSnapshots(of: workspace)
             #endif
@@ -32,6 +32,7 @@ extension AppStore {
                                 sessionRecency: recency,
                                 flaggedOrder: flaggedIDs.isEmpty ? nil : flaggedIDs)
         snapshot.catalogOperations = catalogOperations
+        snapshot.sidebarPanel = sidebarPanelSnapshot
         return snapshot
     }
 
@@ -44,15 +45,17 @@ extension AppStore {
         return recency.first ?? displayWorkspaces.flatMap(\.sessions).first { persistable.contains($0.id) }?.id
     }
 
-    func sessionSnapshot(_ session: Session) -> SessionSnapshot {
+    func sessionSnapshot(_ session: Session, includeCompletion: Bool = false) -> SessionSnapshot {
         // a page owns no pane, so it writes no identity a daemon claim or inventory could read
         if let page = session.pageSnapshot {
             return SessionSnapshot(id: session.id, customName: session.customName, cwd: session.currentCwd ?? session.initialCwd,
                                    flagged: session.flagged, context: session.context,
                                    lastSelectedAt: session.lastSelectedAt?.timeIntervalSince1970, tint: session.tint,
-                                   parentID: session.parentID, collapsed: session.isExpanded ? nil : true, page: page)
+                                   parentID: session.parentID, collapsed: session.isExpanded ? nil : true, page: page,
+                                   snoozedUntil: session.snooze?.until.timeIntervalSince1970,
+                                   snoozeMode: session.snooze?.mode.rawValue)
         }
-        return SessionSnapshot(id: session.id, paneIdentity: session.paneIdentity,
+        var snapshot = SessionSnapshot(id: session.id, paneIdentity: session.paneIdentity,
                         splitPaneIdentity: session.hasSplit ? session.splitPaneIdentity : nil,
                         customName: session.customName, cwd: session.effectiveCwd,
                         isSplit: session.isSplit, hasSplit: session.hasSplit ? true : nil,
@@ -74,7 +77,11 @@ extension AppStore {
                         tint: session.tint, parentID: session.parentID,
                         collapsed: session.isExpanded ? nil : true, ended: session.ended ? true : nil,
                         scratchPaneIdentity: headless ? nil : session.localScratchIdentity,
-                        leads: savedLeads(session))
+                        leads: savedLeads(session),
+                        snoozedUntil: session.snooze?.until.timeIntervalSince1970,
+                        snoozeMode: session.snooze?.mode.rawValue)
+        if includeCompletion { snapshot.completion = session.completionSnapshot }
+        return snapshot
     }
 
     private func savedLeads(_ session: Session) -> [UUID: String]? {
@@ -87,17 +94,17 @@ extension AppStore {
     /// The single workspace-to-disk producer, used by the launch snapshot and by a closed workspace's
     /// Recent Closed record. Only a collapsed workspace writes the flag, so an all-expanded tree matches a
     /// legacy snapshot. Rows attached from another host are left out; the launch snapshot adds them as `attached`.
-    func workspaceSnapshot(_ workspace: Workspace) -> WorkspaceSnapshot {
+    func workspaceSnapshot(_ workspace: Workspace, includeCompletion: Bool = false) -> WorkspaceSnapshot {
         WorkspaceSnapshot(id: workspace.id, name: workspace.name,
-                          sessions: workspace.sessions.filter(\.isPersistable).map(sessionSnapshot),
+                          sessions: workspace.sessions.filter(\.isPersistable).map { sessionSnapshot($0, includeCompletion: includeCompletion) },
                           collapsed: workspace.isExpanded ? nil : true, tint: workspace.tint,
                           root: workspace.isRoot ? true : nil)
     }
 
-    /// Rebuilds one session from its snapshot. `launchRestore` marks an APP-BOOTSTRAP restore, the only path
-    /// allowed to arm anything executable: the captured foreground commands (a file carries them mid-run too, and a
-    /// reopen must never replay a command whose program may still be running) and the persisted `restoreCommand`.
-    /// It defaults to false so any other rebuild (a mid-process window reload, Reopen Closed Item) comes back with nothing armed.
+    /// Rebuilds one session from its snapshot and arms its `session.restore` pins, since the rebuilt session gets
+    /// new surfaces. `launchRestore` marks an APP-BOOTSTRAP restore, the only path that arms the captured foreground
+    /// commands too: a file carries them mid-run, and a reopen must never replay a command whose program may still
+    /// be running.
     ///
     /// Everything armed goes to a TRANSIENT slot the surface factory consumes, never to the persisted
     /// field: `snapshot()` serializes those, so arming one would let any save before the surface spawns
@@ -127,6 +134,7 @@ extension AppStore {
         session.ended = snapshot.ended ?? false
         session.scratchDaemon = snapshot.scratchPaneIdentity.map { Session.ScratchDaemon(identity: $0, shown: false) }
         session.lastSelectedAt = snapshot.lastSelectedAt.map(Date.init(timeIntervalSince1970:))
+        session.snooze = snapshot.restoredSnooze
         session.initialCommand = snapshot.initialCommand
         session.commandWait = snapshot.commandWait ?? false
         session.splitInitialCommand = hasSplit ? snapshot.splitInitialCommand : nil
@@ -137,17 +145,16 @@ extension AppStore {
                                                   right: hasSplit ? snapshot.paneBackgrounds?.right : nil)
         session.restoreCommand = snapshot.restoreCommand
         session.splitRestoreCommand = hasSplit ? snapshot.splitRestoreCommand : nil
+        session.armRestorePins()
         if launchRestore {
             // into the TRANSIENT slots, leaving the persisted fields nil: `snapshot()` serializes those, so
             // arming them would let any save before the surface spawns rewrite the argv the launch strip
             // just removed from disk.
             session.pendingForegroundCommand = snapshot.foregroundCommand
-            session.pendingRestoreCommand = snapshot.restoreCommand
             if hasSplit {
                 session.pendingSplitForegroundCommand = snapshot.splitForegroundCommand
                 // without a directory of its own a split starts wherever the main pane is once it is shown
                 if snapshot.splitForegroundCommand != nil { session.initialSplitCwd = snapshot.splitCwd ?? snapshot.cwd }
-                session.pendingSplitRestoreCommand = session.splitRestoreCommand
             }
         }
         return session
@@ -162,6 +169,7 @@ extension AppStore {
         session.parentID = snapshot.parentID
         session.isExpanded = !(snapshot.collapsed ?? false)
         session.lastSelectedAt = snapshot.lastSelectedAt.map(Date.init(timeIntervalSince1970:))
+        session.snooze = snapshot.restoredSnooze
         session.wasRestored = true
         return session
     }
@@ -179,20 +187,18 @@ extension AppStore {
     }
 
     // ungrouped: `placeReopenedCompanions` regroups after resolving links, which a regroup here would clear first
-    func workspace(from snapshot: WorkspaceSnapshot) -> Workspace {
-        Workspace(id: snapshot.id, name: snapshot.name, sessions: snapshot.sessions.map { session(from: $0) },
+    func reopenedWorkspace(from snapshot: WorkspaceSnapshot) -> Workspace {
+        Workspace(id: snapshot.id, name: snapshot.name, sessions: snapshot.sessions.map { reopenedSession(from: $0) },
                   isExpanded: !(snapshot.collapsed ?? false), tint: snapshot.tint, isRoot: snapshot.root == true)
     }
 
     /// Rebuilds the tree from a snapshot: fresh `Session`s (surfaces and shells spawn lazily on first
     /// display) keyed by the persisted ids so the restored `selectedSessionID` still resolves, replacing the
     /// current state wholesale. A persisted selection pointing at a session that no longer exists is cleared.
-    /// Deliberately does NOT call `save()` — it loads what was just read from disk; the closing
-    /// `reselectIfSelectionHidden` is the exception, since repairing a stranded selection is worth writing.
-    /// `launchRestore` marks an APP-BOOTSTRAP restore, the only thing that arms anything executable — a
-    /// persisted `session.restore` override and the captured `foregroundCommand`/`splitForegroundCommand`.
-    /// It defaults to false because reopening a closed window mid-process reloads its store through here,
-    /// and that RUNTIME caller must not execute anything.
+    /// Deliberately does NOT call `save()` — it loads what was just read from disk; the closing snooze sweep and
+    /// `reselectIfSelectionHidden` are the exceptions, since a passed return or a stranded selection is worth writing.
+    /// `launchRestore` marks an APP-BOOTSTRAP restore, which arms each session's captured
+    /// `foregroundCommand`/`splitForegroundCommand` beside its pins (see `session(from:launchRestore:)`).
     public func restore(from snapshot: Snapshot, launchRestore: Bool = false) {
         // to the end: the closing repair of a hidden selection is part of the reload too
         restoringSelection = true
@@ -205,7 +211,11 @@ extension AppStore {
         workspaces = snapshot.workspaces.reduce(into: [Workspace]()) { restored, workspaceSnapshot in
             let local = workspaceSnapshot.sessions
                 .filter { seenSessionIDs.insert($0.id).inserted }
-                .map { session(from: $0, launchRestore: launchRestore) }
+                .map { saved in
+                    let live = session(from: saved, launchRestore: launchRestore)
+                    live.unsettledCompletion = saved.completion
+                    return live
+                }
             #if os(iOS)
             let sessions = local
             #else
@@ -231,6 +241,7 @@ extension AppStore {
         sidebarWidth = AppStore.clampSidebarWidth(snapshot.sidebarWidth ?? AppStore.sidebarWidthDefault)
         sidebarVisible = snapshot.sidebarVisible ?? true
         sidebarMode = snapshot.sidebarMode ?? .tree
+        sidebarPanel = snapshot.sidebarPanel?.makePanel()
         restoreFlaggedOrder(snapshot.flaggedOrder)
         restoreFocus(from: snapshot)
         if let id = snapshot.selectedSessionID, session(withID: id) == nil {
@@ -244,6 +255,8 @@ extension AppStore {
         let restoredIDs = Set(workspaces.flatMap(\.sessions).map(\.id))
         sessionRecency = RecencyStack(items: (snapshot.sessionRecency ?? []).filter { restoredIDs.contains($0) })
         recordRecency()
+        // a return time that passed while the app was closed counts before the selection is repaired
+        sweepSnoozes()
         // LAST, after the recency stack is re-seeded: the pick is MRU, so earlier finds an empty stack.
         reselectIfSelectionHidden()
         // a reload is not a pane selection either

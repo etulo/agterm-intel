@@ -222,12 +222,13 @@ public enum RemoteOperation: Equatable, Sendable {
     }
 
     /// attachesPane is whether the operation can start a program in a pane this Mac attaches, so the server holds it
-    /// for the attach; an operation that starts only a plain shell needs no hold.
+    /// for the attach; an operation that starts only a plain shell needs no hold. A reopen asks a Mac to start the
+    /// hidden splits it brings back.
     var attachesPane: Bool {
         switch self {
         case .newSession(_, _, let shell), .newSessionInNamedWorkspace(_, _, let shell), .newCompanion(_, let shell):
             shell.command != nil
-        case .restart, .duplicateCompanion: true
+        case .restart, .duplicateCompanion, .reopenRecent: true
         case .setScratch(_, let shown, let command): shown && command != nil
         default: false
         }
@@ -394,6 +395,7 @@ public final class RemoteCatalogActions {
     /// mirror is the window's catalog, which detach and the Detached Sessions picker act on.
     @ObservationIgnored public let mirror: RemoteCatalogMirror
     @ObservationIgnored private let runner: RemoteCatalogClient.Runner
+    @ObservationIgnored private let restartRunner: RemoteCatalogClient.Runner
     @ObservationIgnored private let pool: SshConnectionPool?
     private var entries: [String: Entry] = [:] {
         didSet { onChange?() }
@@ -414,9 +416,13 @@ public final class RemoteCatalogActions {
     @ObservationIgnored private var lookupAgain = false
     @ObservationIgnored private var lookupRound = false
 
-    public init(mirror: RemoteCatalogMirror, runner: @escaping RemoteCatalogClient.Runner, pool: SshConnectionPool? = nil) {
+    /// `restartRunner` sends a pane restart, whose reply waits on the far pane's attach, its kill and its new shell;
+    /// nil sends it through `runner`.
+    public init(mirror: RemoteCatalogMirror, runner: @escaping RemoteCatalogClient.Runner, pool: SshConnectionPool? = nil,
+                restartRunner: RemoteCatalogClient.Runner? = nil) {
         self.mirror = mirror
         self.runner = runner
+        self.restartRunner = restartRunner ?? runner
         self.pool = pool
         mirror.onCatalogMoved = { [weak self] snapshot in self?.catalogMoved(snapshot: snapshot) }
     }
@@ -498,10 +504,11 @@ public final class RemoteCatalogActions {
         // read before the request: the offer can expire while an undo it allowed is in flight
         let undone = if case .undoClose(let undoID) = operation { undoRows[undoID] ?? [] } else { [UUID]() }
         words += ["--op-id", opID, "--epoch", prepared.sent.epoch]
-        var outcome = await run(words + (prepared.attachesPane ? ["--attach-pending"] : []), operands: operation.operands)
+        let send = if case .restart = operation { restartRunner } else { runner }
+        var outcome = await run(words + (prepared.attachesPane ? ["--attach-pending"] : []), operands: operation.operands, with: send)
         // a far CLI too old for the intent refused it before sending anything, so the same operation id is still unused
         if prepared.attachesPane, case .refusedArguments = outcome {
-            outcome = await run(words, operands: operation.operands)
+            outcome = await run(words, operands: operation.operands, with: send)
         }
         if let what = Self.tooOld(outcome, for: operation) {
             entries[opID] = nil
@@ -707,7 +714,7 @@ public final class RemoteCatalogActions {
 
     // MARK: transport
 
-    private func run(_ words: [String], operands: [String]) async -> Outcome {
+    private func run(_ words: [String], operands: [String], with send: RemoteCatalogClient.Runner? = nil) async -> Outcome {
         let words = words + (mirror.originWindow.map { ["--window", $0.uuidString] } ?? [])
         let slot = pool?.leaseOnce()
         defer { slot.map { pool?.release($0.user) } }
@@ -715,7 +722,7 @@ public final class RemoteCatalogActions {
         guard let argv = try? RemoteSession.controlCommand(host: host, arguments: words, operands: operands, controlPath: slot?.path) else {
             return .notSent
         }
-        let result = await runner(argv)
+        let result = await (send ?? runner)(argv)
         if result.status == 64, result.stdout.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return .refusedArguments }
         guard let reply = try? JSONDecoder().decode(ControlResponse.self, from: Data(result.stdout.utf8)) else { return .lost }
         return .reply(reply)

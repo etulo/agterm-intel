@@ -49,10 +49,6 @@ final class ControlServerRemotePresentationTests: XCTestCase {
                         remaining: remaining)
     }
 
-    private func body(of session: Session) -> String {
-        (try? String(contentsOfFile: ControlServer.bodyFile(for: session.id), encoding: .utf8)) ?? ""
-    }
-
     @MainActor
     private final class Transport: RemotePresentationTransport {
         final class Link: RemotePresentationLink {
@@ -289,7 +285,8 @@ final class ControlServerRemotePresentationTests: XCTestCase {
 
         private nonisolated static func relay(from source: Int32, to destination: Int32, record: Lines?, done: DispatchGroup) {
             done.enter()
-            Thread {
+            // typed apart from Thread: Xcode 26.3 can import its block as @MainActor (#1145)
+            let work: @Sendable () -> Void = {
                 var pending = Data()
                 var chunk = [UInt8](repeating: 0, count: 16 * 1024)
                 while true {
@@ -311,7 +308,8 @@ final class ControlServerRemotePresentationTests: XCTestCase {
                 }
                 Darwin.shutdown(destination, SHUT_WR)
                 done.leave()
-            }.start()
+            }
+            Thread(block: work).start()
         }
     }
 

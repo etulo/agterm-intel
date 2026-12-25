@@ -70,9 +70,12 @@ public struct PresentationStatus: Codable, Equatable, Sendable {
     public var autoReset: Bool?
     /// activePanes lists the panes still reporting work, empty when none; absent from an older origin.
     public var activePanes: [PresentationPane]?
+    /// restored is true for a completion the origin restored at launch and has not rewritten since, which a viewer
+    /// shows without a status event; absent from an older origin.
+    public var restored: Bool?
 
     public init(status: AgentStatus, blink: Bool, color: String?, shape: StatusShape?, pane: PresentationPane?,
-                changedAt: Double?, autoReset: Bool? = nil, activePanes: [PresentationPane]? = nil) {
+                changedAt: Double?, autoReset: Bool? = nil, activePanes: [PresentationPane]? = nil, restored: Bool? = nil) {
         self.status = status
         self.blink = blink
         self.color = color
@@ -81,6 +84,7 @@ public struct PresentationStatus: Codable, Equatable, Sendable {
         self.changedAt = changedAt
         self.autoReset = autoReset
         self.activePanes = activePanes
+        self.restored = restored
     }
 }
 
@@ -481,12 +485,15 @@ public struct PresentationSnapshot: Codable, Equatable, Sendable {
     public var name: String?
     /// appearance is the origin's terminal look; nil from an origin that sends none and for a viewer not listing the kind.
     public var appearance: PresentationAppearance?
+    /// statusSince is when the origin's status last changed, idle included, in epoch seconds; nil from an origin that
+    /// predates it or has no stamp.
+    public var statusSince: Double?
 
     public init(status: PresentationStatus?, hud: PresentationHud?, context: String? = nil, layout: PresentationLayout? = nil,
                 respawns: PresentationRespawns? = nil, info: PresentationInfo? = nil, mail: PresentationMail? = nil,
                 companions: PresentationCompanions? = nil, progress: [PresentationProgress]? = nil,
                 leadDevices: PresentationLeadDevices? = nil, heldPanes: PresentationHeldPanes? = nil, name: String? = nil,
-                appearance: PresentationAppearance? = nil) {
+                appearance: PresentationAppearance? = nil, statusSince: Double? = nil) {
         self.status = status
         self.hud = hud
         self.context = context
@@ -500,6 +507,7 @@ public struct PresentationSnapshot: Codable, Equatable, Sendable {
         self.heldPanes = heldPanes
         self.name = name
         self.appearance = appearance
+        self.statusSince = statusSince
     }
 }
 
@@ -788,11 +796,15 @@ public struct PresentationFrame: Equatable, Sendable {
     public var gen: Int
     public var rev: Int
     public var body: Body
+    /// statusSince rides beside a `status` body as its own key, since idle travels as an absent status: when the origin's
+    /// status last changed, in epoch seconds. nil on every other body and from an origin that predates it.
+    public var statusSince: Double?
 
-    public init(gen: Int, rev: Int, body: Body) {
+    public init(gen: Int, rev: Int, body: Body, statusSince: Double? = nil) {
         self.gen = gen
         self.rev = rev
         self.body = body
+        self.statusSince = statusSince
     }
 }
 

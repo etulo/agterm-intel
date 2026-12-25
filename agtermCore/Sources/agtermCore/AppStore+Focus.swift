@@ -9,11 +9,11 @@ extension AppStore {
     /// reveals its target and the active session is always inside the visible set. Navigation is scoped to
     /// `navigableSessions`, so it never trips this. No-op when the filter is off, nothing is selected, or the
     /// selection sits in a member workspace; persistence rides the caller's `selectSession` save. Also a no-op
-    /// in `.flagged` mode — that view is cross-workspace and ignores the marked set, so without the term,
-    /// entering flagged view with the only flagged session in an unmarked workspace would silently disable it.
-    /// Returning to `.tree` re-applies it.
+    /// in `.flagged` mode and under a projection — both ignore the marked set, so without the term, entering
+    /// either with the only shown session in an unmarked workspace would silently disable it.
+    /// Returning to the ordinary tree re-applies it.
     func disableFocusIfSelectionOutsideSet(_ sessionID: UUID?) {
-        guard focusEnabled, sidebarMode != .flagged, let sessionID else { return }
+        guard focusEnabled, showsOrdinaryTree, let sessionID else { return }
         if let owner = workspace(forSession: sessionID)?.id, focusedWorkspaceIDs.contains(owner) { return }
         focusEnabled = false
     }
@@ -115,7 +115,8 @@ extension AppStore {
         // builds its row cache from `visibleWorkspaces`.
         forgetHiddenFreshWorkspace()
         pruneSidebarSelection()
-        reselectIfSelectionHidden()
+        // a projection ignores focus, so a focus change there hides nothing
+        if activeProjection == nil { reselectIfSelectionHidden() }
         save()
     }
 
@@ -174,16 +175,16 @@ extension AppStore {
     }
 
     /// Whether a workspace step has anywhere to go. The predicate `navigateWorkspace` itself turns on, and
-    /// what `PaletteCommand.isEnabled` reads, so the menu item and the mapped key cannot claim to do
+    /// what `Action.isEnabled` reads, so the menu item and the mapped key cannot claim to do
     /// something the action then declines. A lone visible workspace is a dead end only while it is ALREADY
     /// current: when the current one is filtered out, entering the sole survivor is the whole point of the
     /// step. A sole FOCUSED workspace is current by the destination rule even when the selection is elsewhere
     /// or absent, so it stays enterable while it holds a session the selection is not in. Off in flagged mode
     /// whatever its layout: the flagged tree does render workspace rows, but `navigateWorkspace` steps
     /// `visibleWorkspaces`, the FOCUS projection, and would land on a workspace that view has no row for and
-    /// select a session that is not flagged.
+    /// select a session that is not flagged. Off under a projection for the same reason.
     public var canStepWorkspaces: Bool {
-        guard sidebarMode == .tree else { return false }
+        guard showsOrdinaryTree else { return false }
         let ids = visibleWorkspaces.filter { !$0.isRoot }.map(\.id)
         guard !ids.isEmpty else { return false }
         guard let current = currentWorkspaceID, ids.contains(current) else { return true }
@@ -198,27 +199,40 @@ extension AppStore {
         sidebarMode == .tree || flaggedLayout == .tree
     }
 
-    /// The session set navigation operates over — the VISIBLE/FILTERED set, not the whole tree: flagged
-    /// sessions in `.flagged` mode, the marked workspaces' sessions while the filter is on, else all. Computed
-    /// live, so clearing the flag/filter restores the full set. `navigateSession` next/prev WRAP within it,
-    /// never leaking across the filter. Backs `navigateSession` (and via it `session.go`, attention-nav), the
-    /// Ctrl-Tab MRU candidates and the ⌃P session palette (`AppActions.paletteSessions`) — all one filter.
+    /// navigableSessions is what the sidebar shows, the set every navigation path wraps within: the shown projection,
+    /// the flagged sessions, the focused workspaces' sessions or all of them, less what a snooze hides.
     public var navigableSessions: [Session] {
-        guard sidebarMode == .flagged else { return visibleWorkspaces.flatMap(\.sessions) }
-        return flaggedLayout == .tree ? flaggedSessions : orderedFlaggedSessions
+        let hidden = snoozeHiddenIDs()
+        let scope: [Session]
+        if let projected = projectedSessions {
+            scope = projected
+        } else if sidebarMode != .flagged {
+            scope = visibleWorkspaces.flatMap(\.sessions)
+        } else {
+            scope = flaggedLayout == .tree ? flaggedSessions : orderedFlaggedSessions
+        }
+        return hidden.isEmpty ? scope : scope.filter { !hidden.contains($0.id) }
     }
 
     /// Moves the selection back inside the visible set whenever the active session is outside it — a narrowing
     /// that hid it, or a widening that filled an empty set; counterpart of `disableFocusIfSelectionOutsideSet`.
     /// Targets the most recent visible session, else the first (MRU rather than positional keeps a
     /// filter-off-then-on round trip in place). No-op on a nil selection (a restore clears a dangling one
-    /// deliberately) or an empty visible set; `TerminalSurfaceHost.updateNSView` moves first responder on its own.
+    /// deliberately); with an empty visible set only a snooze-hidden selection moves, to a session still shown or to
+    /// none. `TerminalSurfaceHost.updateNSView` moves first responder on its own.
     func reselectIfSelectionHidden() {
         guard let selected = selectedSessionID else { return }
         let visible = navigableSessions
-        guard !visible.isEmpty else { return }
         guard !visible.contains(where: { $0.id == selected }) else { return }
-        selectSession(navigableRecentSessions(limit: 1).first ?? visible[0].id, recordsHistory: false)
+        guard visible.isEmpty else {
+            selectSession(navigableRecentSessions(limit: 1).first ?? visible[0].id, recordsHistory: false)
+            return
+        }
+        // with nothing navigable only a snoozed selection moves: to the most recent session still shown, else to none
+        let hidden = snoozeHiddenIDs()
+        guard hidden.contains(selected) else { return }
+        let shown = displayWorkspaces.flatMap(\.sessions).filter { !hidden.contains($0.id) }
+        selectSession(sessionRecency.top(1, in: Set(shown.map(\.id))).first ?? shown.first?.id, recordsHistory: false)
     }
 
     /// The selection after the workspace holding the active session is removed: the most recent VISIBLE
@@ -229,8 +243,9 @@ extension AppStore {
         let visible = navigableSessions
         if !visible.isEmpty { return navigableRecentSessions(limit: 1).first ?? visible[0].id }
         guard !workspaces.isEmpty else { return nil }
+        let hidden = snoozeHiddenIDs()
         let fallbackIndex = min(index, workspaces.count - 1)
-        return workspaces[fallbackIndex].sessions.first?.id
-            ?? workspaces.first(where: { !$0.sessions.isEmpty })?.sessions.first?.id
+        return workspaces[fallbackIndex].sessions.first { !hidden.contains($0.id) }?.id
+            ?? workspaces.lazy.flatMap(\.sessions).first { !hidden.contains($0.id) }?.id
     }
 }

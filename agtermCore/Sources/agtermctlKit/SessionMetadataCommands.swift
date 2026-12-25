@@ -1,3 +1,4 @@
+import Foundation
 import ArgumentParser
 import agtermCore
 
@@ -63,20 +64,21 @@ extension Session {
     /// top-level `restore clear` (app-global and capture-scoped; this one per-session and override-scoped).
     struct Restore: RequestCommand {
         static let configuration = CommandConfiguration(
-            abstract: "Pin the command a session's pane re-runs on the next launch.",
+            abstract: "Pin the command a session's pane re-runs on the next launch or reopen.",
             discussion: """
-            session restore "claude --resume ID"   pin a shell line for the next launch
+            session restore "claude --resume ID"   pin a shell line for the next launch or reopen
             session restore --none                 pin to nothing (the pane restores a plain shell)
             session restore --clear                drop the override, back to auto-capture
 
-            The override is written now and consumed on the NEXT launch — it never touches the running \
-            session. It wins over the pane's captured foreground command in rerun mode and reads back on \
-            `tree` as restoreCommand (main pane) or \
-            splitRestoreCommand (split pane). It is STICKY: it fires again on every launch until cleared.
+            The override is written now and consumed on the NEXT launch, or when the closed session or \
+            its closed window is reopened — it never touches the running session. It wins over the pane's \
+            captured foreground command in rerun mode, and in live mode when the pane's live shell is gone; a \
+            shell that survived reconnects without running it. It reads back on `tree` as restoreCommand (main pane) or \
+            splitRestoreCommand (split pane). It is STICKY: it stays set until cleared.
 
-            Set and --none still save policy while this launch is in fresh-shell or live mode; the response \
-            names the active mode and says the policy is saved for rerun mode. --clear works in every mode. \
-            A pin never opts one session out of live mode.
+            Set and --none still save policy while this launch is in fresh-shell mode; the response \
+            names the active mode and says the policy is saved for rerun and live modes. --clear works in every \
+            mode. A pin never opts one session out of live mode.
 
             COMMAND is shell code, stored verbatim in the window's state file and readable via `tree`, so \
             it must not carry secrets.
@@ -84,7 +86,7 @@ extension Session {
             Not to be confused with `agtermctl restore clear`, which is app-global and clears every \
             session's CAPTURED foreground command; this one is per-session and clears only the override.
             """)
-        @Argument(help: "Shell line to run on the next launch (omit with --none or --clear).") var command: String?
+        @Argument(help: "Shell line to run on the next launch or reopen (omit with --none or --clear).") var command: String?
         @Flag(name: .long, help: "Pin the pane to nothing: it restores a plain shell, suppressing the captured command.") var none = false
         @Flag(name: .long, help: "Drop the override so the pane goes back to restoring its captured foreground command.") var clear = false
         @Option(name: .long, help: "Which pane to pin: primary/left/top or split/right/bottom; scratch is rejected. Defaults to primary.") var pane: String?
@@ -150,6 +152,49 @@ extension Session {
         }
     }
 
+    struct Snooze: RequestCommand {
+        static let configuration = CommandConfiguration(
+            abstract: "Hide a session until a return time, or change how a snoozed session wakes.",
+            discussion: """
+                A snoozed session leaves the sidebar and holds its notifications until it returns in its place. \
+                --for snoozes or replaces the return time; --wake alone changes the mode of a session's own snooze. \
+                A companion hides with a snoozed parent.
+                """)
+        @Option(name: .customLong("for"), help: "How long: 1h, 4h, 8h, 1d, 2d or 1w.") var duration: String?
+        @Option(name: .long, help: """
+            What it does when it needs you: never (stays quiet), while-blocked (shows while blocked) or \
+            on-blocked (ends the snooze). Without it a new snooze takes the Settings default.
+            """) var wake: String?
+        @OptionGroup var target: TargetOptions
+        @OptionGroup var options: ClientOptions
+
+        func validate() throws {
+            guard duration != nil || wake != nil else { throw ValidationError("provide --for or --wake") }
+            if let duration, SessionSnooze.preset(duration) == nil { throw ValidationError("--for must be 1h, 4h, 8h, 1d, 2d or 1w") }
+            if let wake, SnoozeWakeMode(rawValue: wake) == nil {
+                throw ValidationError("--wake must be never, while-blocked or on-blocked")
+            }
+        }
+
+        func makeRequest() throws -> ControlRequest {
+            var args = ControlArgs()
+            args.until = duration.flatMap(SessionSnooze.preset).map { Date().addingTimeInterval($0).timeIntervalSince1970 }
+            args.wake = wake
+            return ControlRequest(cmd: .sessionSnooze, target: target.target, args: options.withWindow(args))
+        }
+    }
+
+    struct Unsnooze: RequestCommand {
+        static let configuration = CommandConfiguration(
+            abstract: "Bring a snoozed session back now, with the parent that hides it.")
+        @OptionGroup var target: TargetOptions
+        @OptionGroup var options: ClientOptions
+
+        func makeRequest() throws -> ControlRequest {
+            ControlRequest(cmd: .sessionUnsnooze, target: target.target, args: options.withWindow(ControlArgs()))
+        }
+    }
+
     struct Context: RequestCommand {
         static let configuration = CommandConfiguration(
             commandName: "context",
@@ -187,8 +232,9 @@ extension Session {
             discussion: """
                 The line shows current activity, such as a status or a count. Each set replaces the whole \
                 line: omitting --markdown sends plain text and omitting --hide-after cancels an earlier \
-                expiry. It is not kept across a relaunch. Settings > Interface > Session info picks where it \
-                shows: Always (default), Flagged (the flagged view only) or Off; that hides it, never clears it.
+                expiry. It is not kept across a relaunch. Settings > Interface > Session info picks where the \
+                Mac sidebar shows it: Always (default), Flagged (the flagged view only) or Off; that hides it, \
+                never clears it.
                 Markdown example: '**3** agents ^[running](color: "green") ^[idle](dim: true)'. Colors: \
                 \(TintColor.validNamesList); the value must be quoted.
                 """)

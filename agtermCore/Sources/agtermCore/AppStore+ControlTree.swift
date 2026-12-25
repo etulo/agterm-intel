@@ -106,7 +106,8 @@ extension AppStore {
                                           statusBlink: idle ? nil : (session.agentIndicator.blink ? true : nil),
                                           statusColor: idle ? nil : session.agentIndicator.color,
                                           statusShape: idle ? nil : session.agentIndicator.shape?.rawValue,
-                                          statusChangedAt: session.statusChangedAt?.timeIntervalSince1970, activePanes: activePanes(of: session),
+                                          statusChangedAt: session.statusChangedAt?.timeIntervalSince1970,
+                                          statusSince: session.statusSince?.timeIntervalSince1970, activePanes: activePanes(of: session),
                                           background: session.backgroundWatermark,
                                           paneBackgrounds: session.paneBackgrounds.isEmpty ? nil : session.paneBackgrounds,
                                           unseen: session.unseenCount > 0 ? session.unseenCount : nil,
@@ -133,7 +134,11 @@ extension AppStore {
                                           collapsed: !session.isExpanded && parents.contains(session.id) ? true : nil,
                                           content: session.content == .page ? "page" : nil, info: session.effectiveInfo,
                                           remoteSessionID: session.remoteSessionID, followsCompanions: session.parentID == nil && session.remotePresentation?.followsCompanions == true ? true : nil,
-                                          progress: progressNodes(of: session))
+                                          progress: progressNodes(of: session),
+                                          snoozedUntil: activeSnooze(session)?.until.timeIntervalSince1970,
+                                          snoozeEffectiveUntil: snoozeReturn(of: session)?.timeIntervalSince1970,
+                                          snoozeWake: snoozeMode(of: session)?.rawValue,
+                                          snoozeShowing: isSnoozed(session) ? session.snoozeShowing : nil)
             }
             return ControlWorkspaceNode(id: workspace.id.uuidString, name: workspace.name,
                                         active: workspace.id == activeWorkspaceID,
@@ -160,7 +165,16 @@ extension AppStore {
                            sidebarDensity: sidebarDensity?.rawValue,
                            sidebarWorkspaceWeight: sidebarWorkspaceWeight?.rawValue,
                            canGoBack: headless ? nil : canNavigateHistory(.back),
-                           canGoForward: headless ? nil : canNavigateHistory(.forward))
+                           canGoForward: headless ? nil : canNavigateHistory(.forward),
+                           sidebarPanel: sidebarPanelNode(), snoozeWakeMode: snoozeWakeDefault.rawValue,
+                           activeProjection: activeProjection, projections: projectionNodes())
+    }
+
+    private func projectionNodes() -> [ControlSidebarProjectionNode]? {
+        guard !sidebarProjections.isEmpty else { return nil }
+        return sidebarProjections.keys.sorted().map {
+            ControlSidebarProjectionNode(name: $0, sessions: (liveMembers(ofProjection: $0) ?? []).map(\.uuidString))
+        }
     }
 
     /// The tree's `paneOverlays`: the panes covered by their own overlay, omitted when neither is.

@@ -91,12 +91,13 @@ extension WindowContentView {
     }
 
     /// The title bar's trailing action cluster, each button gated by its Interface toggle: recent-sessions /
-    /// attention popovers, per-session scratch / split controls, window-overlay dashboard / quick terminal
+    /// snoozed / attention popovers, per-session scratch / split controls, window-overlay dashboard / quick terminal
     /// and the custom-commands popover. A separator sits ONLY where two groups that each still show 2+
     /// buttons meet, so a group reduced to one button flows in unbracketed and an empty group lets its
     /// neighbors meet directly.
     private var titlebarTrailingActions: some View {
         let showRecent = shows(.recentSessions)
+        let showSnoozed = shows(.snoozed)
         let showAttention = attentionButtonEnabled // the bell keeps its own separate Notifications setting
         let showScratch = shows(.scratch)
         let showSplit = shows(.split)
@@ -104,13 +105,14 @@ extension WindowContentView {
         let showDashboard = shows(.dashboard)
         let showQuick = shows(.quickTerminal)
         let showCustom = shows(.customCommands)
-        let countA = (showRecent ? 1 : 0) + (showAttention ? 1 : 0)
+        let countA = (showRecent ? 1 : 0) + (showSnoozed ? 1 : 0) + (showAttention ? 1 : 0)
         let countB = (showScratch ? 1 : 0) + (showSplit ? 1 : 0) + (showOverlayToggle ? 1 : 0)
         let countC = (showDashboard ? 1 : 0) + (showQuick ? 1 : 0) + (showCustom ? 1 : 0)
         // a separator only between two 2+-button groups (the host-free rule, unit-tested in agtermCore).
         let dividers = InterfaceElement.titlebarGroupDividers(countA: countA, countB: countB, countC: countC)
         return HStack(spacing: 14) {
             if showRecent { recentSessionsButton.labelStyle(.iconOnly) }
+            if showSnoozed { snoozedButton.labelStyle(.iconOnly) }
             if showAttention { attentionButton.labelStyle(.iconOnly) }
             if dividers.afterA { titlebarDivider }
             if showScratch { scratchButton.labelStyle(.iconOnly) }
@@ -180,7 +182,7 @@ extension WindowContentView {
         let hasSplit = store.activeSession?.hasSplit ?? false
         let splitFocused = store.activeSession?.splitFocused ?? false
         let axis = store.activeSession?.splitAxis ?? .leftRight
-        let shortcutAction: BuiltinAction = axis == .topBottom ? .toggleHorizontalSplit : .toggleSplit
+        let shortcutAction: Action = axis == .topBottom ? .toggleHorizontalSplit : .toggleSplit
         // filled = pane visible, outline = hidden: no split is an empty two-pane outline, a shown split fills
         // both, and a collapsed one fills the visible leading or trailing half on the current axis.
         // `splitFocused` identifies that visible pane. `a11y` mirrors all seven states for XCUITest, which
@@ -240,7 +242,7 @@ extension WindowContentView {
             Label("Overlays", systemImage: anyHidden ? "rectangle.on.rectangle.slash" : InterfaceElement.overlayToggle.symbolName!)
         }
         .toolTip(helpHint(anyShown ? "Hide Overlays" : "Show Overlays", .toggleOverlay), isShown: titlebarTipsShown)
-        // this window's own covers, the set `PaletteContext.modalActive` holds for the frontmost window
+        // this window's own covers, the set `ActionContext.modalActive` holds for the frontmost window
         .disabled(slots.isEmpty || pick.modalPending || terminalZoom.target != nil || dashboard.isOpen)
         .accessibilityLabel(anyShown ? "Hide Overlays" : "Show Overlays")
         .accessibilityValue(anyHidden ? "hidden" : (slots.isEmpty ? "none" : "shown"))
@@ -332,7 +334,7 @@ struct TitlebarLabel: View {
                         Image(systemName: InterfaceElement.remoteHost.symbolName!)
                             .fixedSize()
                             .accessibilityHidden(true)
-                        RemoteHostTextLayout {
+                        CappedTextLayout {
                             Text(verbatim: host)
                                 .truncationMode(.middle)
                         }
@@ -418,8 +420,8 @@ private struct HistoryButton: View {
     }
 }
 
-/// Caps the host without expanding short names or preventing compression beside the sidebar.
-private struct RemoteHostTextLayout: Layout {
+/// Caps a name without expanding a short one or preventing compression.
+struct CappedTextLayout: Layout {
     static let ceiling: CGFloat = 240
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
