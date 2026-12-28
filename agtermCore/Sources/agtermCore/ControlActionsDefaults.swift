@@ -13,6 +13,24 @@ public extension ControlActions {
         .failure(.unsupported)
     }
 
+    func openReview(_: String?, window _: String?, options _: ControlReviewOpenOptions) async -> ControlResponse {
+        ControlResponse(ok: false, error: ControlActionsUnsupported.message("review.open"))
+    }
+
+    func endReview(_: UUID, outcome _: ReviewOutcome, with _: ReviewAnswers?) async -> ReviewFailure? {
+        .refused(ControlActionsUnsupported.message("review"))
+    }
+
+    func moveReview(_: UUID, to _: String) async -> ReviewFailure? { .refused(ControlActionsUnsupported.message("review.move")) }
+
+    func putReviewAside(_: UUID) async -> ReviewFailure? { .refused(ControlActionsUnsupported.message("review.later")) }
+
+    var remoteReviews: Set<UUID> { [] }
+
+    func runRemoteReview(_ request: ControlRequest, id _: UUID) async -> ControlResponse {
+        ControlResponse(ok: false, error: ControlActionsUnsupported.message(request.cmd.rawValue))
+    }
+
     func messageQueued(_: UUID, from _: String?, to _: [MessageRecipient]) {}
 
     func pasteSessionText(_: String?, window _: String?, pane _: StatusPane?, paneID _: String?,
@@ -221,6 +239,10 @@ public extension ControlActions {
 
     func readZmxScreen(name _: String, fullBuffer _: Bool, lines _: Int?) -> ControlResponse {
         ControlResponse(ok: false, error: ControlActionsUnsupported.message("zmx.screen"))
+    }
+
+    func closeSessionPane(_ target: String?, window: String?, paneID _: String) -> ControlResponse {
+        ControlResponse(ok: false, error: ControlActionsUnsupported.message("session.split.close.pane"))
     }
 
     func killZmxPane(target _: String, window _: String?, pane _: ZmxPaneRole, paneID _: String) -> ControlResponse {

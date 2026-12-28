@@ -36,7 +36,7 @@ public struct ControlDispatcher {
             return actions.unsnoozeSession(request.target, window: request.args?.window)
         case .sessionRestart:
             return await dispatchSessionRestart(request)
-        case .sessionSplit, .sessionSplitClose, .sessionSwap, .sessionLead, .sessionScratch, .sessionFocus,
+        case .sessionSplit, .sessionSplitClose, .sessionSplitClosePane, .sessionSwap, .sessionLead, .sessionScratch, .sessionFocus,
                 .sessionResize, .surfaceZoom, .surfaceCursor, .sessionType,
                 .sessionCopy, .sessionPaste, .sessionPasteText, .sessionSelectAll, .sessionSearch, .sessionOverlayOpen,
                 .sessionOverlayClose, .sessionOverlayResize, .sessionOverlayReload, .sessionOverlayNavigate,
@@ -47,7 +47,9 @@ public struct ControlDispatcher {
                 .sessionText:
             return await dispatchSessionSurfaceCommand(request)
         case .sessionOverlayJobRun, .sessionOverlayPageServe:
-            return dispatchSessionOverlayCommand(request)
+            return await dispatchSessionOverlayCommand(request)
+        case .reviewOpen, .reviewShow, .reviewNote, .reviewAnswer, .reviewSubmit, .reviewCancel, .reviewResult, .reviewMove, .reviewLater:
+            return await dispatchReviewCommand(request)
         case .sessionCompanionNew, .sessionCompanionPage, .sessionPage, .sessionCompanionDuplicate, .sessionCompanionConvert,
                 .sessionCompanionMove, .sessionCompanionPromote, .sessionCompanionPageAttach, .sessionCollapse, .sessionExpand:
             return await dispatchCompanionCommand(request)
@@ -466,6 +468,11 @@ public struct ControlDispatcher {
                                         mode: request.args?.mode, axis: axis, focus: request.args?.attachPending != true)
         case .sessionSplitClose:
             return actions.closeSessionSplit(request.target, window: request.args?.window)
+        case .sessionSplitClosePane:
+            guard let paneID = request.args?.paneID?.trimmedOrNil else {
+                return ControlResponse(ok: false, error: "session.split.close.pane requires --pane-id")
+            }
+            return actions.closeSessionPane(request.target, window: request.args?.window, paneID: paneID)
         case .sessionSwap:
             return await actions.swapSessionPanes(request.target, window: request.args?.window)
         case .sessionLead:
@@ -559,7 +566,7 @@ public struct ControlDispatcher {
         case .sessionOverlayOpen, .sessionOverlayClose, .sessionOverlayResize, .sessionOverlayReload,
              .sessionOverlayNavigate, .sessionOverlayResult, .sessionOverlaySubmit, .sessionOverlayCopy,
              .sessionOverlayText, .sessionOverlayHide, .sessionOverlayShow, .sessionOverlayToggle:
-            return dispatchSessionOverlayCommand(request)
+            return await dispatchSessionOverlayCommand(request)
         case .sessionBackground:
             return dispatchSessionBackground(request)
         case .sessionText:

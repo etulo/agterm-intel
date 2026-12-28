@@ -189,16 +189,17 @@ public enum RemoteSession {
     /// `lead` opts the far zmx client into explicit leadership; an origin whose zmx predates it ignores
     /// the two variables and the pane behaves as it did before.
     ///
-    /// `awaitsDaemon` waits up to 10 s for the daemon's socket, for a pane the origin announced before starting it: an
-    /// attach that came first would create the daemon with the guard, ending the origin's new pane as well.
+    /// `awaitsDaemon` is for a pane the origin lists, which it publishes before starting: attaching first would create
+    /// the daemon with the guard and could end the origin's own new pane. It waits for the daemon's socket without a
+    /// limit, reporting under `RemoteLinkNotice` once that takes 2 s, and ends with the pane's pty.
     public static func attachCommand(host: String, endpoint: ControlZmxEndpoint, daemon: String,
                                      lead: ZmxLeadAttachment? = nil, awaitsDaemon: Bool = false,
                                      connectTimeout: Int = 5, controlPath: String? = nil) throws -> [String] {
         try validate(host: host, endpoint: endpoint, daemon: daemon)
         let guardScript = "printf '%s\\n' 'agterm: remote session is gone'; exit 1"
-        let wait = "n=0; until [ -e \"$0\" ]; do [ $n -lt 100 ] || { \(guardScript); }; n=$((n+1)); sleep 0.1; done; exec \"$@\""
-        let waiting = awaitsDaemon ? ["/bin/sh", "-c", wait, endpoint.socketDirectory + "/" + daemon] : []
-        let remote = CommandRestore.shellQuotedLine(waiting + [
+        let wait = awaitsDaemon
+            ? ["/bin/sh", "-c", daemonWait(nonce: lead?.nonce), endpoint.socketDirectory + "/" + daemon] : []
+        let remote = CommandRestore.shellQuotedLine(wait + [
             // the four the LOCAL pane sets in `ZmxSupport`, empty being unset to zmx: an inherited
             // `ZMX_SESSION` makes attach SWITCH session instead, never reaching the create-only guard,
             // and an inherited prefix resolves a name agterm never created.
@@ -211,6 +212,16 @@ public enum RemoteSession {
         // why ERROR: control-api.md, Remote sessions
         argv.insert(contentsOf: ["-o", "LogLevel=ERROR"], at: argv.count - 2)
         return argv
+    }
+
+    /// daemonWait is shell that waits for the socket `$0` and then runs its arguments.
+    private static func daemonWait(nonce: String?) -> String {
+        func report(_ event: RemoteLinkNotice.Event) -> String {
+            guard let nonce else { return ":" }
+            return "printf '\\033]2;%s\\007' " + CommandRestore.shellQuotedLine([RemoteLinkNotice.title(nonce: nonce, event: event)])
+        }
+        return "n=0; until [ -e \"$0\" ]; do if [ $n -lt 20 ]; then sleep 0.1; else [ $n -gt 20 ] || \(report(.waiting)); sleep 0.5; fi; "
+            + "n=$((n+1)); done; [ $n -le 20 ] || \(report(.started)); exec \"$@\""
     }
 
     /// screenCommand reads `daemon`'s screen without attaching; its first line carries the pty's columns and rows.

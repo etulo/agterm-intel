@@ -112,7 +112,8 @@ public enum RemoteOperation: Equatable, Sendable {
     case setSplit(UUID, shown: Bool, axis: String?)
     /// setScratch shows or hides the server's scratch; a command replaces the one there is with a scratch running it.
     case setScratch(UUID, shown: Bool, command: String? = nil)
-    case closeSplit(UUID)
+    /// closeSplit ends the right pane, or the one of two panes `paneID` names.
+    case closeSplit(UUID, paneID: String? = nil)
     case swap(UUID)
     case renameSession(UUID, name: String)
     case moveSession(UUID, to: RemoteSessionPlacement)
@@ -187,7 +188,7 @@ public enum RemoteOperation: Equatable, Sendable {
     public var target: RemoteOperationTarget? {
         switch self {
         case .newSession(let workspace, _, _): .workspace(workspace)
-        case .newCompanion(let id, _), .newPage(let id, _, _), .setSplit(let id, _, _), .setScratch(let id, _, _), .closeSplit(let id), .swap(let id),
+        case .newCompanion(let id, _), .newPage(let id, _, _), .setSplit(let id, _, _), .setScratch(let id, _, _), .closeSplit(let id, _), .swap(let id),
              .renameSession(let id, _), .moveSession(let id, _), .closeSession(let id, _), .setFlag(let id, _), .setTint(let id, _), .restart(let id, _, _),
              .duplicateCompanion(let id), .convertCompanion(let id), .moveCompanion(let id, _, _), .promoteCompanion(let id, _),
              .killDaemon(let id, _, _): .session(id)
@@ -255,7 +256,8 @@ public enum RemoteOperation: Equatable, Sendable {
             ["session", "split", "visibility", shown ? "on" : "off", "--target", id.uuidString] + (axis.map { ["--axis", $0] } ?? [])
         case .setScratch(let id, let shown, let command):
             ["session", "scratch", shown ? "on" : "off", "--target", id.uuidString] + (command.map { ["--command=" + $0] } ?? [])
-        case .closeSplit(let id): ["session", "split", "close", "--target", id.uuidString]
+        case .closeSplit(let id, let paneID):
+            ["session", "split", "close", "--target", id.uuidString] + (paneID.map { ["--pane-id", $0] } ?? [])
         case .swap(let id): ["session", "swap", "--target", id.uuidString]
         case .renameSession(let id, _): ["session", "rename", "--target", id.uuidString]
         case .moveSession(let id, let placement): ["session", "move", "--target", id.uuidString] + placement.words
@@ -339,6 +341,9 @@ public struct PreparedRemoteOperation: Equatable, Sendable {
     /// attachesPane is the operation's own, false for a restart of a pane this window does not lay out, which no
     /// terminal would attach to release.
     let attachesPane: Bool
+    /// choosesPane is false for a request relayed from another Mac or with `--attach-pending`: a hide records no pane and
+    /// a new split takes no focus here.
+    public var choosesPane = true
 }
 
 /// RemotePreparation is `RemoteCatalogActions.prepare`'s answer: an operation ready to send, or the refusal to report.
@@ -377,6 +382,8 @@ public final class RemoteCatalogActions {
         let sent: CatalogPosition
         let order: Int
         var state: State
+        /// choosesPane records the pane a hide left on screen, once the server applied it.
+        var choosesPane: (@MainActor () -> Void)?
 
         var holdsRepeat: Bool {
             switch state {
@@ -501,7 +508,11 @@ public final class RemoteCatalogActions {
         if let scratch = prepared.scratch { words += ["--expect-scratch", scratch] }
         let opID = UUID().uuidString
         nextOrder += 1
-        entries[opID] = Entry(opID: opID, operation: operation, sent: prepared.sent, order: nextOrder, state: .sending)
+        var entry = Entry(opID: opID, operation: operation, sent: prepared.sent, order: nextOrder, state: .sending)
+        if prepared.choosesPane, case .setSplit(let id, false, _) = operation {
+            entry.choosesPane = mirror.store?.session(withID: id)?.choiceByHiding()
+        }
+        entries[opID] = entry
         let newSplit = operation.newSplit(in: mirror.store)
         // read before the request: the offer can expire while an undo it allowed is in flight
         let undone = if case .undoClose(let undoID) = operation { undoRows[undoID] ?? [] } else { [UUID]() }
@@ -523,7 +534,7 @@ public final class RemoteCatalogActions {
             return ControlResponse(ok: false, error: "no connection to \(host)")
         case .reply(let reply) where reply.result?.receipt?.opID == opID:
             settle(opID, reply.result?.receipt)
-            if reply.ok { claimLead(operation.claimedRows(reply.result) + undone, newSplit: newSplit) }
+            if reply.ok { claimLead(operation.claimedRows(reply.result) + undone, newSplit: newSplit, rev: reply.result?.receipt?.rev, focuses: prepared.choosesPane) }
             if selectingCreated, reply.ok, let id = reply.result?.id.flatMap(UUID.init(uuidString:)) {
                 mirror.selectWhenShown(id, from: prepared.choice?.selection, recordsHistory: recordsHistory)
             }
@@ -569,9 +580,9 @@ public final class RemoteCatalogActions {
 
     /// claimLead takes the lead of what an operation this Mac sent brought into the window: rows it created, reopened
     /// or undid, and a split that did not exist when it was sent.
-    private func claimLead(_ rows: [UUID], newSplit: UUID?) {
+    private func claimLead(_ rows: [UUID], newSplit: UUID?, rev: Int?, focuses: Bool) {
         rows.forEach(mirror.claimLeadWhenShown)
-        if let newSplit { mirror.claimSplitWhenShown(newSplit) }
+        if let newSplit { mirror.claimSplitWhenShown(newSplit, rev: rev, focuses: focuses) }
     }
 
     /// listRecent answers the window's Recent Closed. A Mac window's comes from its catalog, which lists only that
@@ -635,6 +646,8 @@ public final class RemoteCatalogActions {
         case .applied:
             // a marker answered before its command finished carries no revision; ask again later
             guard let rev = receipt.rev else { return settle(opID, nil) }
+            entry.choosesPane?()
+            entry.choosesPane = nil
             let target = CatalogPosition(epoch: receipt.epoch, rev: rev)
             guard let catalog = mirror.catalog else { return }
             if catalog.epoch == target.epoch {
@@ -759,6 +772,7 @@ extension RemoteOperation {
         switch self {
         case .moveCompanion: (.sessionCompanionMove, "companion moves")
         case .promoteCompanion: (.sessionCompanionPromote, "companion promotion")
+        case .closeSplit(_, _?): (.sessionSplitClosePane, "closing a pane by its id")
         default: nil
         }
     }

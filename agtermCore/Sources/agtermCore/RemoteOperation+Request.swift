@@ -10,7 +10,8 @@ public enum RemoteOperationParse: Equatable, Sendable {
 extension RemoteOperation {
     /// structuralCommands are the commands a remote window sends to its server instead of running on this Mac.
     public static let structuralCommands: Set<Command> = [
-        .sessionNew, .sessionDuplicate, .sessionCompanionNew, .sessionCompanionPage, .sessionPage, .sessionSplit, .sessionSplitClose, .sessionSwap, .sessionRename, .sessionClose, .sessionTerminate,
+        .sessionNew, .sessionDuplicate, .sessionCompanionNew, .sessionCompanionPage, .sessionPage, .sessionSplit, .sessionSplitClose, .sessionSplitClosePane,
+        .sessionSwap, .sessionRename, .sessionClose, .sessionTerminate,
         .sessionMove, .sessionScratch, .workspaceNew, .workspaceRename, .workspaceDelete, .workspaceMove,
         .sessionFlag, .sessionTint, .workspaceFlag, .workspaceTint,
         .sessionRestart, .sessionCompanionDuplicate, .sessionCompanionConvert, .sessionCompanionMove, .sessionCompanionPromote, .zmxKill, .zmxKillPane,
@@ -92,7 +93,9 @@ extension RemoteOperation {
             if let axis = args.axis, SplitAxis(rawValue: axis) == nil { return refuse("invalid split axis: \(axis) (vertical|horizontal)") }
             guard let mode = ControlToggleMode.parse(args.mode) else { return refuse("session.split mode must be on, off or toggle") }
             return session(request.target, in: store) { id in
-                let shown = mode == .on || (mode == .toggle && store.session(withID: id)?.isSplit != true)
+                let row = store.session(withID: id)
+                let hides = row?.isSplit == true && (args.axis == nil || args.axis == row?.splitAxis.rawValue)
+                let shown = mode == .on || (mode == .toggle && !hides)
                 return .operation(.setSplit(id, shown: shown, axis: args.axis), select: false)
             }
         case .sessionScratch:
@@ -104,6 +107,9 @@ extension RemoteOperation {
             }
         case .sessionSplitClose:
             return session(request.target, in: store) { .operation(.closeSplit($0), select: false) }
+        case .sessionSplitClosePane:
+            guard let paneID = args.paneID?.trimmedOrNil else { return refuse("session.split.close.pane requires --pane-id") }
+            return session(request.target, in: store) { .operation(.closeSplit($0, paneID: paneID), select: false) }
         case .sessionSwap:
             return session(request.target, in: store) { .operation(.swap($0), select: false) }
         case .sessionRename:
