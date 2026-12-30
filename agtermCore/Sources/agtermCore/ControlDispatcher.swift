@@ -18,6 +18,7 @@ public struct ControlDispatcher {
             return ControlResponse(ok: false, error: "operation receipts are not taken by this agterm")
         }
         switch request.cmd {
+        case .actionRun: return dispatchAction(request)
         case .tree:
             return actions.controlTree(window: request.args?.window)
         case .eventsRead:
@@ -42,11 +43,11 @@ public struct ControlDispatcher {
                 .sessionOverlayClose, .sessionOverlayResize, .sessionOverlayReload, .sessionOverlayNavigate,
                 .sessionOverlayResult, .sessionOverlaySubmit, .sessionOverlayCopy, .sessionOverlayText, .sessionOverlayPage,
                 .sessionOverlayHide, .sessionOverlayShow, .sessionOverlayToggle, .sessionOverlayFollow,
-                .sessionOverlaySearch, .sessionOverlayChanges, .sessionOverlayFiles, .sessionOverlayWrap, .sessionOverlayExpand,
+                .sessionOverlaySearch, .sessionOverlayChanges, .sessionOverlayFiles, .sessionOverlayOpenFile, .sessionOverlayDiff, .sessionOverlayWrap, .sessionOverlayExpand,
                 .sessionBackground,
                 .sessionText:
             return await dispatchSessionSurfaceCommand(request)
-        case .sessionOverlayJobRun, .sessionOverlayPageServe:
+        case .sessionOverlayJobRun, .sessionOverlayPageServe, .sessionOverlayCall:
             return await dispatchSessionOverlayCommand(request)
         case .reviewOpen, .reviewShow, .reviewNote, .reviewAnswer, .reviewSubmit, .reviewCancel, .reviewResult, .reviewMove, .reviewLater:
             return await dispatchReviewCommand(request)
@@ -565,7 +566,7 @@ public struct ControlDispatcher {
             return await dispatchSessionOverlayExpand(request)
         case .sessionOverlayOpen, .sessionOverlayClose, .sessionOverlayResize, .sessionOverlayReload,
              .sessionOverlayNavigate, .sessionOverlayResult, .sessionOverlaySubmit, .sessionOverlayCopy,
-             .sessionOverlayText, .sessionOverlayHide, .sessionOverlayShow, .sessionOverlayToggle:
+             .sessionOverlayText, .sessionOverlayHide, .sessionOverlayShow, .sessionOverlayToggle, .sessionOverlayOpenFile, .sessionOverlayDiff:
             return await dispatchSessionOverlayCommand(request)
         case .sessionBackground:
             return dispatchSessionBackground(request)
@@ -849,5 +850,17 @@ public struct ControlDispatcher {
         default:
             preconditionFailure("unexpected window command: \(request.cmd.rawValue)")
         }
+    }
+}
+
+extension ControlDispatcher {
+    private func dispatchAction(_ request: ControlRequest) -> ControlResponse {
+        guard let name = request.args?.name, let action = Action(rawValue: name) else {
+            return ControlResponse(ok: false, error: "unknown action: \(request.args?.name ?? "")")
+        }
+        guard request.target == nil, request.args == ControlArgs(name: name) else {
+            return ControlResponse(ok: false, error: "action.run takes only a name and acts on the current UI")
+        }
+        return actions.runAction(action)
     }
 }

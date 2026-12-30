@@ -32,7 +32,7 @@ private struct PanePlaces: Equatable {
 
     init(_ session: Session) {
         primary = session.paneIdentity
-        split = session.splitPaneIdentity
+        split = session.openSplitIdentity
         shownAxis = session.isSplit ? session.splitAxis : nil
     }
 }
@@ -150,12 +150,11 @@ extension AppStore {
         session.remotePresentation?.binding = binding.adding(local: local, daemon: daemon)
         session.remotePresentation?.splitRequests = [:]
         session.remotePresentation?.splitGrant = nil
+        session.createSplitTerminal(id: local, initialCommand: attach.paneAttach(origin, daemon: daemon, local: local, claim: requested),
+                                    commandWait: true)
         session.hasSplit = true
         session.splitFocused = requested
-        session.splitPaneIdentity = local
         session.splitAxis = layout.axis.flatMap(SplitAxis.init(rawValue:)) ?? .leftRight
-        session.splitInitialCommand = attach.paneAttach(origin, daemon: daemon, local: local, claim: requested)
-        session.splitCommandWait = true
         session.isSplit = layout.shown
         returnRemoteStatus(to: local, of: session)
         if layout.shown { emitPaneVisibility(.paneSplit, session: session, shown: true) }
@@ -240,7 +239,7 @@ extension AppStore {
               let remote = state.binding.remotePane(forLocal: local),
               state.originEnded || state.layout.map({ !$0.panes.contains(remote) }) == true else { return false }
         // ordinary primary close would discard a local split that has not produced its surface yet
-        if local == session.paneIdentity, let split = session.splitPaneIdentity,
+        if local == session.paneIdentity, let split = session.openSplitIdentity,
            state.binding.remotePane(forLocal: split) == nil, session.splitSurface?.isRealized != true { return false }
         return true
     }

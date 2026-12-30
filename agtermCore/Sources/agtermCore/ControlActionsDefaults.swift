@@ -110,6 +110,10 @@ public extension ControlActions {
         ControlResponse(ok: false, error: ControlActionsUnsupported.message("session.overlay.page"))
     }
 
+    func callPage(_: PageCall) async -> PageCallOutcome {
+        .failure(.noService, ControlActionsUnsupported.message("session.overlay.call"))
+    }
+
     func setSessionOverlayFollow(_: String?, window _: String?, pane _: OverlayPane?,
                                  mode _: ControlToggleMode) async -> ControlResponse {
         ControlResponse(ok: false, error: ControlActionsUnsupported.message("session.overlay.follow"))
@@ -137,6 +141,14 @@ public extension ControlActions {
 
     func goSessionOverlayFiles(_: String?, window _: String?, pane _: OverlayPane?, to _: String) async -> ControlResponse {
         ControlResponse(ok: false, error: ControlActionsUnsupported.message("session.overlay.files"))
+    }
+
+    func openSessionOverlayFile(_: String?, window _: String?, pane _: OverlayPane?, path _: String) async -> ControlResponse {
+        ControlResponse(ok: false, error: ControlActionsUnsupported.message("session.overlay.open.file"))
+    }
+
+    func setSessionOverlayDiff(_: String?, window _: String?, pane _: OverlayPane?, mode _: ControlToggleMode) async -> ControlResponse {
+        ControlResponse(ok: false, error: ControlActionsUnsupported.message("session.overlay.diff"))
     }
 
     // outcomes live in agtermCore, so every host answers the read the same way and owes no conformance
@@ -209,6 +221,10 @@ public extension ControlActions {
 
     func linkOpenMode(_: LinkOpenMode?) -> ControlResponse {
         ControlResponse(ok: false, error: ControlActionsUnsupported.message("browser.links"))
+    }
+
+    func runAction(_: Action) -> ControlResponse {
+        ControlResponse(ok: false, error: ControlActionsUnsupported.message(Command.actionRun.rawValue))
     }
 
     func runCustomCommand(name _: String, target _: String?, window _: String?) -> ControlResponse {

@@ -1,6 +1,7 @@
 /// A control command name, the `cmd` field of a `ControlRequest`. Raw values are the wire strings the CLI
 /// and the socket server share; an unknown one fails to decode into an "unknown command" error, not a crash.
 public enum Command: String, Codable, Sendable, CaseIterable {
+    case actionRun = "action.run"
     case tree
     case eventsRead = "events.read"
     case workspaceNew = "workspace.new"
@@ -83,6 +84,8 @@ public enum Command: String, Codable, Sendable, CaseIterable {
     case sessionOverlayCopy = "session.overlay.copy"
     case sessionOverlayText = "session.overlay.text"
     case sessionOverlayPage = "session.overlay.page"
+    /// sessionOverlayCall runs a method the page registered; its target is the page's id, never a session.
+    case sessionOverlayCall = "session.overlay.call"
     case sessionOverlayHide = "session.overlay.hide"
     case sessionOverlayShow = "session.overlay.show"
     case sessionOverlayToggle = "session.overlay.toggle"
@@ -90,6 +93,8 @@ public enum Command: String, Codable, Sendable, CaseIterable {
     case sessionOverlaySearch = "session.overlay.search"
     case sessionOverlayChanges = "session.overlay.changes"
     case sessionOverlayFiles = "session.overlay.files"
+    case sessionOverlayOpenFile = "session.overlay.open.file"
+    case sessionOverlayDiff = "session.overlay.diff"
     case sessionOverlayWrap = "session.overlay.wrap"
     case sessionOverlayExpand = "session.overlay.expand"
     case sessionHudOpen = "session.hud.open"
@@ -224,6 +229,19 @@ public enum Command: String, Codable, Sendable, CaseIterable {
     /// UI-TEST-ONLY: reads the appearance side the last config feed applied. Refused outside an XCUITest
     /// launch, and EXEMPT from the four-point keep-in-sync: no CLI subcommand, absent from the catalog/skill.
     case debugAppearance = "debug.appearance"
+}
+
+extension Command {
+    /// These commands read the window ID from target instead of args.window.
+    package var takesWindowTarget: Bool {
+        switch self {
+        case .windowClose, .windowSelect, .windowRename, .windowDelete, .windowResize, .windowMove,
+             .windowZoom, .windowFullscreen, .windowMinimize, .windowRemoteDismiss, .windowRemoteReconnect:
+            true
+        default:
+            false
+        }
+    }
 }
 
 /// A bag of optional command parameters. Each command reads only the fields it needs; the rest stay nil and
@@ -576,6 +594,8 @@ public struct ControlArgs: Codable, Sendable, Equatable {
     public var textFile: String?
     /// pdf is the absolute path of the PDF file `session.overlay.open --pdf` shows in WebKit's PDF view.
     public var pdf: String?
+    /// folder is the absolute path of the folder `session.overlay.open --folder` shows as a file tree.
+    public var folder: String?
     /// line is the line, from 1, a `textFile` page opens scrolled to and marks.
     public var line: Int?
     /// tail makes a `textFile` page a log page showing its last N lines; followFile makes it follow the file's
@@ -620,6 +640,10 @@ public struct ControlArgs: Codable, Sendable, Equatable {
     public var sessions: [String]?
     /// review holds the arguments of the `review.*` commands.
     public var review: ControlReviewArgs?
+    /// method is the `group.method` a `session.overlay.call` runs.
+    public var method: String?
+    /// params is the JSON object passed to that method, apart from the fields above so none of its keys can route.
+    public var params: ControlJSON?
 
     public init(name: String? = nil, cwd: String? = nil, targets: [String]? = nil,
                 workspace: String? = nil, workspaceName: String? = nil,
@@ -648,7 +672,7 @@ public struct ControlArgs: Codable, Sendable, Equatable {
                 close: Bool? = nil, fontSize: Double? = nil, autoSize: Bool? = nil, mru: Bool? = nil,
                 html: String? = nil, current: Bool? = nil, navigation: Bool? = nil, url: String? = nil,
                 javascript: Bool? = nil, acceptFiles: Bool? = nil, fileDrops: Bool? = nil, value: String? = nil, page: String? = nil, chromeless: Bool? = nil,
-                persistent: Bool? = nil, browse: Bool? = nil, esc: String? = nil, image: String? = nil, markdownFile: String? = nil, textFile: String? = nil, pdf: String? = nil,
+                persistent: Bool? = nil, browse: Bool? = nil, esc: String? = nil, image: String? = nil, markdownFile: String? = nil, textFile: String? = nil, pdf: String? = nil, folder: String? = nil,
                 line: Int? = nil,
                 tail: Int? = nil, followFile: Bool? = nil,
                 cancelButton: String? = nil, input: String? = nil,
@@ -753,6 +777,7 @@ public struct ControlArgs: Codable, Sendable, Equatable {
         self.markdownFile = markdownFile
         self.textFile = textFile
         self.pdf = pdf
+        self.folder = folder
         self.line = line
         self.tail = tail
         self.followFile = followFile
@@ -787,10 +812,36 @@ public struct ControlRequest: Codable, Sendable, Equatable {
     public let cmd: Command
     public var target: String?
     public var args: ControlArgs?
+    /// invalidCall is why a decoded `session.overlay.call` is refused. Its target and args are dropped, so no field of
+    /// it can route the request on its way to the dispatcher, which answers it.
+    let invalidCall: PageCallError?
+
+    private enum CodingKeys: String, CodingKey {
+        case cmd, target, args
+    }
 
     public init(cmd: Command, target: String? = nil, args: ControlArgs? = nil) {
         self.cmd = cmd
         self.target = target
         self.args = args
+        invalidCall = nil
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        cmd = try container.decode(Command.self, forKey: .cmd)
+        guard cmd == .sessionOverlayCall else {
+            target = try container.decodeIfPresent(String.self, forKey: .target)
+            args = try container.decodeIfPresent(ControlArgs.self, forKey: .args)
+            invalidCall = nil
+            return
+        }
+        do {
+            (target, args) = try Self.decodeCall(from: decoder)
+            invalidCall = nil
+        } catch {
+            (target, args) = (nil, nil)
+            invalidCall = error
+        }
     }
 }

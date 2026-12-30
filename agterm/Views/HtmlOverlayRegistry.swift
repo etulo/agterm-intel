@@ -12,8 +12,10 @@ final class HtmlOverlayRegistry {
     /// browser receives every URL a page hands off; pages created later use whatever is set here.
     var browser: any HtmlBrowser = SystemBrowser()
     var sharing: any HtmlSharing = SystemHtmlSharing()
-    /// zoom is the page zoom every page shows at, pushed by `SettingsModel`.
+    /// zoom is the zoom of web pages, pictures and PDFs, pushed by `SettingsModel`.
     private(set) var zoom = 1.0
+    /// viewerZoom is the size factor of text viewers and reviews, pushed with `zoom`.
+    private(set) var viewerZoom = 1.0
     /// dispatch runs the requests pages send; `ControlServer` supplies it, and pages read it when a request arrives.
     var dispatch: HtmlBridgeDispatch?
     /// windowID names the window a store belongs to, so a page's untargeted request stays in its own window.
@@ -37,6 +39,7 @@ final class HtmlOverlayRegistry {
     /// install connects the model's release signal and the theme refresh; called once at launch.
     func install() {
         HtmlOverlayReleases.shared.onRelease = { [weak self] in self?.release($0) }
+        ListWidth.shared.onChange = { [weak self] in self?.pages.values.forEach { $0.view.needsLayout = true } }
         guard appearanceObserver == nil else { return }
         appearanceObserver = NotificationCenter.default.addObserver(forName: .agtermAppearanceChanged, object: nil,
                                                                     queue: .main) { [weak self] _ in
@@ -50,11 +53,17 @@ final class HtmlOverlayRegistry {
     func page(for overlay: HtmlOverlay, store: AppStore, backgroundColor: String? = nil,
               replica: HtmlReplicaLink? = nil) -> any OverlayPage {
         if let page = pages[overlay.id] { return page }
+        if let root = overlay.source.folderRoot {
+            let page = FilesPage(overlay: overlay, root: root, store: store, backgroundColor: backgroundColor, theme: theme(backgroundColor: backgroundColor),
+                                 replica: replica)
+            pages[overlay.id] = page
+            return page
+        }
         guard NativeTextPage.shows(overlay) else {
             return makePage(for: overlay, store: store, backgroundColor: backgroundColor, replica: replica) { $0.wire(to: store) }
         }
         let page = NativeTextPage(overlay: overlay, sink: store, backgroundColor: backgroundColor,
-                                  theme: theme(backgroundColor: backgroundColor), zoom: zoom, replica: replica,
+                                  theme: theme(backgroundColor: backgroundColor), zoom: viewerZoom, replica: replica,
                                   browser: browser)
         page.wire(to: store)
         pages[overlay.id] = page
@@ -75,6 +84,33 @@ final class HtmlOverlayRegistry {
         makePage(for: overlay, store: store) { $0.wirePanel(to: store) }
     }
 
+    /// pickedPage builds the page of the file picked on a Files page. It is that page's own: never registered here, and
+    /// closed by it.
+    func pickedPage(for overlay: HtmlOverlay, sink: any HtmlPageSink, store: AppStore, files: FilesPage,
+                    place: FolderReviewPlace?) -> any OverlayPage {
+        let backgroundColor = files.backgroundColor, theme = theme(backgroundColor: backgroundColor), replica = files.replica
+        if NativeTextPage.shows(overlay) {
+            let page = NativeTextPage(overlay: overlay, sink: sink, backgroundColor: backgroundColor, theme: theme, zoom: viewerZoom,
+                                      replica: replica, browser: browser, place: place)
+            page.wire(to: store)
+            return page
+        }
+        let page = HtmlOverlayPage(overlay: overlay, sink: sink, backgroundColor: backgroundColor, theme: theme, browser: browser,
+                                   sharing: sharing, storage: .ready(.nonPersistent()), replica: replica) { $0.wire(to: store) }
+        page.setZoom(zoom)
+        return page
+    }
+
+    /// cardsPage builds the page with the cards of a file that has no text of its own, which reports nothing.
+    func cardsPage(_ place: FolderReviewPlace, store: AppStore, files: FilesPage) -> NativeTextPage {
+        var overlay = HtmlOverlay(source: .text(path: "", line: nil), id: files.id)
+        overlay.loadState = .loaded
+        let page = NativeTextPage(overlay: overlay, sink: nil, backgroundColor: files.backgroundColor, theme: theme(backgroundColor: files.backgroundColor),
+                                  zoom: viewerZoom, replica: files.replica, browser: browser, place: place)
+        page.wire(to: store)
+        return page
+    }
+
     // prepare runs before the first load, so a panel page refuses focus before its autofocus can ask for it
     private func makePage(for overlay: HtmlOverlay, store: AppStore, backgroundColor: String? = nil,
                           replica: HtmlReplicaLink? = nil, prepare: (HtmlOverlayPage) -> Void) -> HtmlOverlayPage {
@@ -82,7 +118,7 @@ final class HtmlOverlayRegistry {
         let page = HtmlOverlayPage(overlay: overlay, sink: store, backgroundColor: backgroundColor,
                                    theme: theme(backgroundColor: backgroundColor), browser: browser, sharing: sharing,
                                    storage: storage(for: overlay), replica: replica, prepare: prepare)
-        page.webView.pageZoom = zoom
+        page.setZoom(zoom(of: overlay))
         pages[overlay.id] = page
         return page
     }
@@ -134,10 +170,13 @@ final class HtmlOverlayRegistry {
         return persistentStore.map(HtmlOverlayPage.Storage.ready) ?? .unavailable(OverlayHtmlError.persistentUnavailable)
     }
 
-    func setZoom(_ zoom: Double) {
+    func setZoom(_ zoom: Double, viewers: Double) {
         self.zoom = zoom
-        for page in pages.values { page.setZoom(zoom) }
+        viewerZoom = viewers
+        for page in pages.values { page.setZoom(self.zoom(of: page.overlay)) }
     }
+
+    func zoom(of overlay: HtmlOverlay) -> Double { overlay.shown.kind.isText ? viewerZoom : zoom }
 
     /// theme is the terminal theme's colors as a page's default style, the overlay's own background first.
     func theme(backgroundColor: String?) -> HtmlOverlayTheme {
@@ -146,6 +185,7 @@ final class HtmlOverlayRegistry {
         let foreground = GhosttyApp.shared.terminalForegroundColor ?? .white
         let srgb = background.usingColorSpace(.sRGB) ?? background
         return HtmlOverlayTheme(background: background.agtermHexString ?? "", foreground: foreground.agtermHexString ?? "",
+                                sidebarBackground: GhosttyApp.shared.sidebarBackgroundColor?.agtermHexString,
                                 dark: ThemeBrightness.isDark(red: srgb.redComponent, green: srgb.greenComponent,
                                                              blue: srgb.blueComponent),
                                 palette: GhosttyApp.shared.terminalPalette)
@@ -174,6 +214,12 @@ final class HtmlOverlayRegistry {
             if let field, field.page == overlay.id { field.focus() } else { window.makeFirstResponder(page.focusView) }
         }
         return true
+    }
+
+    /// overlay is the page `responder` is in, nil outside every page.
+    func overlay(holding responder: NSResponder?) -> HtmlOverlay? {
+        guard let view = responder as? NSView else { return nil }
+        return pages.values.first { view.isDescendant(of: $0.view) }?.overlay
     }
 
     /// fieldReturn is `OverlayPage.fieldReturn` of the page `holder` is in.
@@ -236,6 +282,19 @@ final class HtmlOverlayRegistry {
     }
 }
 
+extension AppStore {
+    /// pageTaken hears the user put the keyboard in page `id`, which ends a pane switch still settling in its window.
+    /// Focus the app restores by itself never comes here, or it would take the keys from a question.
+    func pageTaken(_ id: UUID) {
+        guard let slot = htmlOverlaySlot(id) else { return }
+        GhosttySurfaceView.actions?.supersedePaneFocus(for: slot.session)
+        // mirrors deferMouseToAsk: a session-wide page beside a shown pane ask selects the uncovered pane, or the
+        // next refocus hands the keys back to the ask
+        guard slot.pane == nil, let target = slot.session.askTargetPane, slot.session.askCovers(target) else { return }
+        slot.session.splitFocused = target == .left
+    }
+}
+
 extension HtmlOverlayPage {
     /// wire gives the page what only the Mac's store and AppKit view provide.
     func wire(to store: AppStore) {
@@ -245,6 +304,10 @@ extension HtmlOverlayPage {
             webView.fileDrop = HtmlOverlayFileDrop(pageID: id, store: store, viaOrigin: replica != nil)
             if overlay.javascript { webView.fileDrop?.install(on: webView.configuration.userContentController) }
         }
+        if replica == nil, overlay.supportsPageCallsAndEvents {
+            calls = HtmlPageCalls(page: self, slot: { [weak store] in store?.htmlOverlaySlot(id) },
+                                  emit: { [weak store, instanceID] in store?.emitPageEvent($0, from: id, instance: instanceID, in: $1) })
+        }
         webView.leavesFileDrops = overlay.fileDrops
         webView.onFocus = { [weak store] in
             guard let slot = store?.htmlOverlaySlot(id), let pane = slot.pane else { return }
@@ -252,12 +315,7 @@ extension HtmlOverlayPage {
         }
         webView.loadFailed = { [weak store] in store?.htmlOverlay(withID: id)?.loadState == .failed }
         webView.awaitsFirstContent = { [weak store] in store?.htmlOverlay(withID: id)?.awaitsFirstContent == true }
-        // mirrors deferMouseToAsk: a click on a session-wide page beside a pane ask selects the uncovered pane,
-        // or the next refocus hands the keys back to the ask
-        webView.onClick = { [weak store] in
-            guard let slot = store?.htmlOverlaySlot(id), slot.pane == nil, let target = slot.session.askTargetPane else { return }
-            slot.session.splitFocused = target == .left
-        }
+        webView.onClick = { [weak store] in store?.pageTaken(id) }
         // a split collapse or pane move takes the view out of its window with no visibility update
         webView.onDetach = { [weak self] in self?.endPrompt() }
         // an unhandled Esc returns only after the web process replies, so the page must still hold the keyboard then
@@ -266,6 +324,7 @@ extension HtmlOverlayPage {
                   !GhosttySurfaceView.paletteOwnsFocus(in: webView.window) else { return }
             if let reviewPage { reviewPage.stepBack() } else { store?.escapeHtmlOverlay(id) }
         }
+        reviewPage?.taken = { [weak store] in store?.pageTaken(id) }
         if let reviewPage, let review = overlay.source.reviewID {
             reviewPage.end = { [weak store] exit, done in done(store?.closeReview(review, exit)) }
         }
@@ -286,6 +345,7 @@ extension HtmlOverlayPage {
         webView.refusesFocus = true
         webView.suppressFocusRequests()
         refusesText = true
+        calls = nil
         webView.onFocus = nil
         webView.onClick = nil
         webView.onCancel = nil
@@ -312,6 +372,7 @@ extension HtmlOverlayPage {
 
     func unwire() {
         webView.fileDrop?.close()
+        calls?.documentChanged()
         webView.onFocus = nil
         webView.loadFailed = nil
         webView.awaitsFirstContent = nil

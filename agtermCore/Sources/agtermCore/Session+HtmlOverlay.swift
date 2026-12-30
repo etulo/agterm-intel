@@ -24,14 +24,16 @@ extension Session {
         return paneOverlayIsHtml(pane)
     }
 
-    /// htmlHidesTerminal says whether a page covers the terminal a `--pane` font command addresses: the
-    /// session-wide page covers both split panes and a shown scratch, a pane page only its own pane.
-    public func htmlHidesTerminal(_ pane: StatusPane?) -> Bool {
-        switch pane {
-        case .scratch: return htmlOverlayVisible && scratchActive
-        case nil, .left: return htmlOverlayVisible || (paneOverlayVisible(.left) && paneOverlayIsHtml(.left))
-        case .right: return htmlOverlayVisible || (paneOverlayVisible(.right) && paneOverlayIsHtml(.right))
-        }
+    /// htmlHidesTerminal says whether a page covers `pane`'s terminal; it stays for agterm-linux, whose font command calls it.
+    public func htmlHidesTerminal(_ pane: StatusPane?) -> Bool { htmlOverlay(over: pane) != nil }
+
+    /// htmlOverlay is the page covering the terminal a `--pane` font command addresses: the session-wide page
+    /// covers both split panes and a shown scratch, a pane page only its own pane.
+    public func htmlOverlay(over pane: StatusPane?) -> HtmlOverlay? {
+        if htmlOverlayVisible { return pane != .scratch || scratchActive ? htmlOverlay : nil }
+        guard pane != .scratch else { return nil }
+        let side: OverlayPane = pane == .right ? .right : .left
+        return paneOverlayVisible(side) ? paneOverlay(side)?.html : nil
     }
 
     /// topmostHtmlOverlay is the page that takes the keyboard when focus returns to this session, in the
@@ -48,9 +50,9 @@ extension Session {
         askCovers(focusedPane) ? nil : topmostHtmlOverlay
     }
 
-    /// searchablePage is the page Find opens in: a text or markdown page no ask holds the keys over.
+    /// searchablePage is the page Find opens in: a text, markdown or Files page no ask holds the keys over.
     public var searchablePage: HtmlOverlay? {
-        reloadablePage.flatMap { [.text, .markdown].contains($0.source.viewer) ? $0 : nil }
+        reloadablePage.flatMap { [.text, .markdown, .files].contains($0.source.viewer) ? $0 : nil }
     }
 
     /// teardownOverlaySlot discards the session-wide occupant where the whole session goes away; a page has

@@ -247,7 +247,7 @@ paths:
   that run no code: a crash, a force quit, SIGTERM, a power loss. It has no setting, command or read-back by decision.
   Its samples differ from the other captures because nobody is asking for them and a replay starts in the pane's directory:
   - only a program whose kernel cwd is the directory the next launch starts the pane in is kept, compared by device and inode;
-  - the slot carries that directory (`Session.sampledDirectories`), and `savedForegroundCommand` leaves a sample out of a
+  - the slot carries that directory (`TerminalBlock.sampledDirectory`), and `savedForegroundCommand` leaves a sample out of a
     save once the pane has moved. Writing the slot any other way drops the stamp, so exit and on-demand captures are exempt;
   - a failed pid lookup keeps the previous sample; a shell, an unreadable argv or another directory clears it;
   - a Live pane is read through its daemon, so a split hidden since the launch counts. With no daemon either, its waiting
@@ -401,8 +401,10 @@ paths:
 - `phonesUseTheme` is the Phones tab's "Use this Mac's theme on phones", nil = off, so a phone follows its own light or
   dark mode. Its setter posts `.agtermAppearanceChanged`, which publishes the look or `.empty` ([[control-api]]).
   Deliberate control exemption, like `macIdleMinutes`.
-- `htmlOverlayZoom` is the one page zoom every HTML overlay shows at, nil = 1, stepped only by the font
-  commands through `SettingsModel.stepHtmlOverlayZoom`, which saves and mirrors to `HtmlOverlayRegistry`
+- `viewerZoom` is the size factor of every text viewer and review (`HtmlPageKind.isText`), `htmlOverlayZoom` that of
+  every other page; both nil = 1, which is the terminal's size in Settings for native text and actual size for the rest.
+  They stay apart, so sizing a review never resizes a web page the user keeps open.
+  Only the font commands step them, through `SettingsModel.stepZoom`, which saves and mirrors to `HtmlOverlayRegistry`
   without `persistAndApply`: nothing else renders it, so a keypress must not broadcast an appearance change.
   No Settings control.
 - These settings are GUI-only unless the control catalog explicitly says otherwise. Do not add settings

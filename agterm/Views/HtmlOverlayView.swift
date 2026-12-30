@@ -16,9 +16,11 @@ struct HtmlOverlayView: View {
     let visible: Bool
     /// floatsOverPanes is whether live panes show behind the panel, which must not take a drop aimed at its strip.
     var floatsOverPanes = false
-    /// toolTipsShown is `visible` minus what covers the page and its strip without hiding them: a window modal, an ask or
-    /// a floating panel.
-    let toolTipsShown: Bool
+    /// uncovered is `visible` minus what covers the whole page and its strip without hiding them: a window modal or a
+    /// floating panel.
+    let uncovered: Bool
+    /// asked is whether an ask is over the page, or over a part of it.
+    let asked: Bool
     /// hideShown follows the title-bar overlays button; without it nothing on screen shows how to get a hidden page back.
     let hideShown: Bool
     /// onClose replaces the strip's close for a page companion, whose close is the session's own.
@@ -41,7 +43,7 @@ struct HtmlOverlayView: View {
                 VStack(spacing: 0) {
                     strip(native)
                     Rectangle().fill(foreground.opacity(0.1)).frame(height: 1)
-                    if let native, controlsBelow, NativeTextControls.shown(native.bar) {
+                    if controlsBelow, hasControls(native) {
                         controlsRow(native)
                         Rectangle().fill(foreground.opacity(0.1)).frame(height: 1)
                     }
@@ -53,15 +55,20 @@ struct HtmlOverlayView: View {
             }
             HtmlWebViewHost(store: store, session: session, overlay: overlay, backgroundColor: backgroundColor,
                             isActive: isActive, visible: visible,
-                            toolTipsShown: toolTipsShown && overlay.loadState != .failed && !overlay.awaitsFirstContent)
+                            toolTipsShown: toolTipsShown && loaded, takesPointer: uncovered && loaded)
                 .background(pageBackground, ignoresSafeAreaEdges: [])
                 .overlay {
                     if overlay.loadState == .failed { failure }
                     if overlay.awaitsFirstContent { loading }
                 }
         }
+        .environment(\.showsPointer, uncovered)
         .onChange(of: toolTipsShown, initial: true) { _, shown in nativePage?.bar.toolTipsShown = shown }
     }
+
+    private var toolTipsShown: Bool { uncovered && !asked }
+
+    private var loaded: Bool { overlay.loadState != .failed && !overlay.awaitsFirstContent }
 
     // with the title bar hidden the strip lies in the window's top safe area, and a fill below it that ignores the
     // safe area, as a color background does by default, grows up over the strip
@@ -72,7 +79,12 @@ struct HtmlOverlayView: View {
     // a native text page's controls sit in the strip; the page is built here if no view asked for it yet
     private var nativePage: NativeTextPage? {
         guard NativeTextPage.shows(overlay) else { return nil }
-        return HtmlOverlayRegistry.shared.viewPage(for: overlay, store: store, backgroundColor: backgroundColor) as? NativeTextPage
+        return HtmlOverlayRegistry.shared.viewPage(for: overlay, store: store, backgroundColor: backgroundColor).nativeText
+    }
+
+    private var filesPage: FilesPage? {
+        guard overlay.source.folderRoot != nil else { return nil }
+        return HtmlOverlayRegistry.shared.viewPage(for: overlay, store: store, backgroundColor: backgroundColor) as? FilesPage
     }
 
     private var reviewedPage: (any ReviewedPage)? {
@@ -95,8 +107,8 @@ struct HtmlOverlayView: View {
                         registry.reload(overlay.id, target: .current, store: store)
                     }
                 }
-                if let native, !controlsBelow, NativeTextControls.shown(native.bar) {
-                    NativeTextControls(model: native.bar, toolTipsShown: toolTipsShown)
+                if !controlsBelow, hasControls(native) {
+                    controls(native)
                         .fixedSize()
                         .onGeometryChange(for: CGFloat.self, of: \.size.width) { controlsWidth = $0; fitControls() }
                 }
@@ -105,7 +117,7 @@ struct HtmlOverlayView: View {
             label
             HStack(spacing: 0) {
                 pageButtons
-                    .padding(.trailing, hideShown && overlay.source.reviewID != nil ? 10 : 0)
+                    .padding(.trailing, (hideShown || filesPage != nil) && overlay.source.reviewID != nil ? 10 : 0)
                     .onGeometryChange(for: CGFloat.self, of: \.size.width) { rightWidth = $0; fitControls() }
                 if let reviewed = reviewedPage {
                     NativeReviewActions(page: reviewed, form: actionsForm, hasPanel: hasPanel, foreground: foreground, toolTipsShown: toolTipsShown)
@@ -125,6 +137,10 @@ struct HtmlOverlayView: View {
 
     private var pageButtons: some View {
         HStack(spacing: 10) {
+            if let filesPage {
+                FilesComparison(model: filesPage.model, foreground: foreground, showsBase: hasRoom, toolTipsShown: toolTipsShown)
+                FilesBranch(model: filesPage.model, foreground: foreground, showsName: hasRoom, toolTipsShown: toolTipsShown)
+            }
             if overlay.navigation {
                 switch overlay.source {
                 case .file:
@@ -137,7 +153,7 @@ struct HtmlOverlayView: View {
                     button("link", "Copy Link", "htmlOverlay.copy", enabled: true) {
                         HtmlOverlayRegistry.shared.copyLink(overlay.id)
                     }
-                case .replica, .image, .markdown, .text, .document, .pdf, .unreadable, .review:
+                case .replica, .image, .markdown, .text, .document, .pdf, .files, .unreadable, .review:
                     EmptyView()
                 }
             }
@@ -153,6 +169,9 @@ struct HtmlOverlayView: View {
             }
         }
     }
+
+    // counted with a review's buttons at their least, or the names coming and going would move them
+    private var hasRoom: Bool { stripWidth - (overlay.source.reviewID == nil ? 0 : actionsWidths[.icons] ?? 0) > 480 }
 
     private var hasPanel: Bool { stripWidth + 20 >= NativeTextView.panelRoom }
 
@@ -174,9 +193,23 @@ struct HtmlOverlayView: View {
         .accessibilityHidden(true)
     }
 
-    private func controlsRow(_ native: NativeTextPage) -> some View {
-        HStack(spacing: 0) {
+    private func hasControls(_ native: NativeTextPage?) -> Bool {
+        native.map { NativeTextControls.shown($0.bar) } ?? (filesPage?.model.isGit == true)
+    }
+
+    // beside a file with no text, a folder's Diff switch is the only one
+    @ViewBuilder private func controls(_ native: NativeTextPage?) -> some View {
+        if let native {
             NativeTextControls(model: native.bar, toolTipsShown: toolTipsShown)
+        } else if let filesPage {
+            FilesDiffToggle(model: filesPage.model, foreground: foreground, toolTipsShown: toolTipsShown)
+                .foregroundStyle(foreground.opacity(0.7))
+        }
+    }
+
+    private func controlsRow(_ native: NativeTextPage?) -> some View {
+        HStack(spacing: 0) {
+            controls(native)
                 .onGeometryChange(for: CGFloat.self, of: \.size.width) { measureBelow($0) }
             Spacer(minLength: 0)
         }
@@ -196,7 +229,7 @@ struct HtmlOverlayView: View {
         let title = overlay.isUntitledDiff ? StripLayout.spacing : 80 + 2 * StripLayout.spacing
         func room(beside left: CGFloat) -> CGFloat { stripWidth - left - rightWidth - title }
         let icons = overlay.source.reviewID == nil ? 0 : actionsWidths[.icons] ?? 0
-        let below = NativeTextPage.shows(overlay) && room(beside: full) < icons
+        let below = (NativeTextPage.shows(overlay) || filesPage != nil) && room(beside: full) < icons
         if below != controlsBelow { controlsBelow = below }
         let rest = room(beside: below ? bare : full)
         let form = NativeReviewActions.Form.allCases.first { (actionsWidths[$0] ?? .infinity) <= rest } ?? .icons
@@ -215,7 +248,9 @@ struct HtmlOverlayView: View {
     // gives up width first
     private var label: some View {
         HStack(spacing: 6) {
-            if let title = overlay.current?.title, !title.isEmpty {
+            if let path = filesPage?.model.shownPath {
+                fileName(path)
+            } else if let title = overlay.current?.title, !title.isEmpty {
                 Text(title)
                     .lineLimit(1)
                     .truncationMode(.tail)
@@ -230,6 +265,29 @@ struct HtmlOverlayView: View {
                 source
             }
         }
+    }
+
+    // the folder gives up width first, in whole steps: a folder squeezed to one letter reads as part of the name
+    private func fileName(_ path: String) -> some View {
+        let name = FileTree.shown((path as NSString).lastPathComponent), folder = FileTree.shown((path as NSString).deletingLastPathComponent)
+        func title(_ folder: String) -> some View {
+            HStack(spacing: 0) {
+                Text(verbatim: folder).foregroundStyle(foreground.opacity(0.5))
+                Text(verbatim: name).truncationMode(.middle)
+            }
+            .lineLimit(1)
+        }
+        return HStack(spacing: 0) {
+            ViewThatFits(in: .horizontal) {
+                if !folder.isEmpty { title(folder + "/") }
+                if folder.contains("/") { title("…/" + (folder as NSString).lastPathComponent + "/") }
+                title("")
+            }
+            if filesPage?.model.isCopy == true { Text("copy").lineLimit(1).foregroundStyle(foreground.opacity(0.5)).padding(.leading, 6).layoutPriority(2) }
+        }
+        .toolTip(overlay.current?.page ?? path, isShown: toolTipsShown)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("htmlOverlay.identity")
     }
 
     private var source: some View {
@@ -289,6 +347,7 @@ struct HtmlOverlayView: View {
     private var sourceText: String {
         switch overlay.source {
         case .file(let path, _), .replica(let path, _), .image(let path), .markdown(let path), .text(let path, _), .document(let path), .pdf(let path): path
+        case .files(let root): overlay.filesRoot ?? root
         case .url(let url): url.absoluteString
         case .unreadable(let reason): reason
         case .review(_, let title, _): title
@@ -342,6 +401,7 @@ private struct HtmlToolbarButton: View {
             .background(RoundedRectangle(cornerRadius: 5)
                 .fill(tint.opacity(configuration.isPressed ? 0.22 : hovered && isEnabled ? 0.1 : 0)))
             .contentShape(Rectangle())
+            .pointer(.pointingHand)
             .onHover { hovered = $0 }
     }
 }
@@ -356,6 +416,7 @@ struct HtmlWebViewHost: NSViewRepresentable {
     let isActive: Bool
     let visible: Bool
     let toolTipsShown: Bool
+    let takesPointer: Bool
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -369,6 +430,8 @@ struct HtmlWebViewHost: NSViewRepresentable {
         page.setDropsEnabled(visible)
         page.setOnScreen(visible)
         (view as? HtmlOverlayWebView)?.toolTipsShown = toolTipsShown
+        (view as? NativeTextView)?.takesPointer = takesPointer
+        (page as? FilesPage)?.setPointer(toolTips: toolTipsShown, taken: takesPointer)
         guard isActive else {
             context.coordinator.didFocus = false
             if page.holdsFocus { view.window?.makeFirstResponder(nil) }

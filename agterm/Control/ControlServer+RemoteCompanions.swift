@@ -63,7 +63,7 @@ enum RemoteCompanionRequest {
             if let grantRoot { arguments += ["--cwd", grantRoot] }
         case .url(let url): arguments += ["--url", url.absoluteString]
         case .markdown(let path): arguments += ["--markdown", path]
-        case .replica, .image, .text, .document, .pdf, .unreadable, .review, nil: break
+        case .replica, .image, .text, .document, .pdf, .files, .unreadable, .review, nil: break
         }
         let flags: [(Bool, String)] = [(options.navigation, "--navigation"), (options.javascript, "--js"),
                                        (options.acceptFiles, "--accept-files"), (options.chromeless, "--chromeless"), (options.persistent, "--persistent"),
@@ -388,6 +388,7 @@ extension ControlServer {
         channel.start(serve, launcher: pageLauncher)
         if select, store === library.activeStore { actions.focusActiveSession() }
         return ControlResponse(ok: true, result: ControlResult(id: row.id.uuidString, pageID: local.uuidString,
+                                                               originPageID: origin.uuidString,
                                                                parent: parent?.uuidString))
     }
 
